@@ -195,8 +195,14 @@ public sealed class DeploymentOutcomeFollowerTests : IDisposable
         await host.StartAsync();
         try
         {
-            await Follower(host).ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(5));
+            // A job that is off keeps its loop, waiting for a reload, so the proof is that ticking starts no runner.
+            for (var tick = 0; tick < 20; tick++)
+            {
+                _time.Advance(TimeSpan.FromSeconds(10));
+                await Task.Delay(50);
+            }
             Calls().Should().BeEmpty();
+            Follower(host).ExecuteTask!.IsFaulted.Should().BeFalse();
         }
         finally
         {

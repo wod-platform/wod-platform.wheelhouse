@@ -11,6 +11,8 @@ public sealed class TargetEntityValidator : AbstractValidator<TargetEntity>
     /// <summary>Configures the rules a stored target holds: the ones its creation request states for its own scalar fields.</summary>
     public TargetEntityValidator()
     {
+        RuleLevelCascadeMode = CascadeMode.Stop;
+
         RuleFor(x => x.Slug).MustBeNameSlug();
         RuleFor(x => x.Environment).IsInEnum();
         RuleFor(x => x.Network).MustMatch(FormatPatternConstants.DockerNetwork, "a Docker network name");

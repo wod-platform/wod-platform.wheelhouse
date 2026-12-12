@@ -11,6 +11,8 @@ public sealed class ProductEntityValidator : AbstractValidator<ProductEntity>
     /// <summary>Configures the rules a stored product holds: the ones its creation request states for its own fields.</summary>
     public ProductEntityValidator()
     {
+        RuleLevelCascadeMode = CascadeMode.Stop;
+
         RuleFor(x => x.Slug).MustBeNameSlug();
         RuleFor(x => x.Name).MustBeDisplayName();
         RuleFor(x => x.Description).MaximumLength(200);

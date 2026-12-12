@@ -81,24 +81,31 @@ async function submit(event: Event): Promise<void> {
           >
         </ModalHeader>
         <ModalBody class="flex flex-col gap-4">
-          <form.Field name="slug" is-required v-slot="field">
-            <Field label="Slug" helper="Lowercase, e.g. foreverpin-staging">
-              <TextInput
-                v-model="field.value"
-                autocomplete="off"
-                @blur="field.onBlur"
-              />
-            </Field>
-          </form.Field>
-          <form.Field name="name" is-required v-slot="field">
-            <Field label="Name">
-              <TextInput
-                v-model="field.value"
-                autocomplete="off"
-                @blur="field.onBlur"
-              />
-            </Field>
-          </form.Field>
+          <Field
+            label="Slug"
+            helper="Lowercase, e.g. foreverpin-staging"
+            is-required
+            :field="form.field('slug')"
+            v-slot="{ field }"
+          >
+            <TextInput
+              v-model="field.value"
+              autocomplete="off"
+              @blur="field.onBlur"
+            />
+          </Field>
+          <Field
+            label="Name"
+            is-required
+            :field="form.field('name')"
+            v-slot="{ field }"
+          >
+            <TextInput
+              v-model="field.value"
+              autocomplete="off"
+              @blur="field.onBlur"
+            />
+          </Field>
           <Alert
             v-if="form.state.submitError"
             severity="danger"

@@ -223,34 +223,33 @@ async function remove(): Promise<void> {
       <form class="flex min-h-0 flex-1 flex-col" @submit="form.handleSubmit">
         <ModalBody class="flex flex-col gap-4">
           <div class="grid gap-4 sm:grid-cols-2">
-            <form.Field name="environment" is-required v-slot="field">
-              <Field label="Environment">
-                <SelectPicker v-model="field.value"
-                  ><SelectPickerTrigger aria-label="Environment"><SelectPickerValue /></SelectPickerTrigger
-                  ><SelectPickerContent
-                    ><SelectPickerItem v-for="value in environments" :key="value" :item-key="value" :label="value"
-                  /></SelectPickerContent
-                ></SelectPicker>
-              </Field>
-            </form.Field>
-            <form.Field name="server" is-required v-slot="field">
-              <Field
-                label="Server"
-                :helper="isSelf ? (serverChoices.length ? 'The control host' : 'Add the control host first') : ''"
-              >
-                <SelectPicker v-model="field.value"
-                  ><SelectPickerTrigger aria-label="Server"
-                    ><SelectPickerValue placeholder="Choose a server" /></SelectPickerTrigger
-                  ><SelectPickerContent
-                    ><SelectPickerItem
-                      v-for="server in serverChoices"
-                      :key="server.slug"
-                      :item-key="server.slug"
-                      :label="server.name"
-                  /></SelectPickerContent
-                ></SelectPicker>
-              </Field>
-            </form.Field>
+            <Field label="Environment" is-required :field="form.field('environment')" v-slot="{ field }">
+              <SelectPicker v-model="field.value"
+                ><SelectPickerTrigger aria-label="Environment"><SelectPickerValue /></SelectPickerTrigger
+                ><SelectPickerContent
+                  ><SelectPickerItem v-for="value in environments" :key="value" :item-key="value" :label="value"
+                /></SelectPickerContent
+              ></SelectPicker>
+            </Field>
+            <Field
+              label="Server"
+              :helper="isSelf ? (serverChoices.length ? 'The control host' : 'Add the control host first') : ''"
+              is-required
+              :field="form.field('server')"
+              v-slot="{ field }"
+            >
+              <SelectPicker v-model="field.value"
+                ><SelectPickerTrigger aria-label="Server"
+                  ><SelectPickerValue placeholder="Choose a server" /></SelectPickerTrigger
+                ><SelectPickerContent
+                  ><SelectPickerItem
+                    v-for="server in serverChoices"
+                    :key="server.slug"
+                    :item-key="server.slug"
+                    :label="server.name"
+                /></SelectPickerContent
+              ></SelectPicker>
+            </Field>
           </div>
           <div v-if="props.services.length" class="flex flex-col gap-1.5">
             <span id="target-services-label" class="text-sm font-medium">Services</span>
@@ -259,25 +258,38 @@ async function remove(): Promise<void> {
             </ul>
             <span class="text-xs text-muted-foreground">From deploy.yml: each one runs on the chosen server</span>
           </div>
-          <form.Field v-if="!target" name="slug" is-required v-slot="field">
-            <Field label="Slug" helper="Deployments know the environment by this; it never changes">
-              <TextInput v-model="field.value" autocomplete="off" @blur="field.onBlur" />
-            </Field>
-          </form.Field>
+          <Field
+            v-if="!target"
+            label="Slug"
+            helper="Deployments know the environment by this; it never changes"
+            is-required
+            :field="form.field('slug')"
+            v-slot="{ field }"
+          >
+            <TextInput v-model="field.value" autocomplete="off" @blur="field.onBlur" />
+          </Field>
           <!-- Every server's kit lays out the same network and folder, so Wheelhouse fills both. The target keeps the
                folder; each environment deploys into its own `<folder>/<product>-<environment>/`. Wheelhouse's own
                consoles take the control host's network. -->
           <div class="grid gap-4 sm:grid-cols-2">
-            <form.Field name="network" v-slot="field">
-              <Field label="Network" is-read-only :helper="isSelf ? 'The consoles\' network' : 'Set by the server kit'"
-                ><TextInput v-model="field.value" autocomplete="off"
-              /></Field>
-            </form.Field>
-            <form.Field name="root" v-slot="field">
-              <Field label="Deploy folder" is-read-only helper="Each environment gets its own folder inside"
-                ><TextInput v-model="field.value" autocomplete="off"
-              /></Field>
-            </form.Field>
+            <Field
+              label="Network"
+              is-read-only
+              :helper="isSelf ? 'The consoles\' network' : 'Set by the server kit'"
+              :field="form.field('network')"
+              v-slot="{ field }"
+            >
+              <TextInput v-model="field.value" autocomplete="off" />
+            </Field>
+            <Field
+              label="Deploy folder"
+              is-read-only
+              helper="Each environment gets its own folder inside"
+              :field="form.field('root')"
+              v-slot="{ field }"
+            >
+              <TextInput v-model="field.value" autocomplete="off" />
+            </Field>
           </div>
           <!-- Wheelhouse's own console reads the settings file the control host's kit wrote; nothing is typed. -->
           <fieldset v-if="isSelf" class="flex flex-col gap-2">
@@ -295,66 +307,59 @@ async function remove(): Promise<void> {
               /></Field>
             </div>
           </fieldset>
-          <form.Field v-else name="settings" v-slot="list">
-            <RowsField
-              label="Host settings files (optional)"
-              add-label="Add service"
-              :columns="SettingColumns"
-              :rows="settingRows.rows"
-              :errors="list.errors"
-              @add="settingRows.push({ service: '', path: '' })"
-              @remove="settingRows.remove"
-            >
-              <template #cell="{ row, column, label }">
-                <settingRows.Field :index="row.index" :name="column.key" v-slot="cell">
-                  <Field class="min-w-0">
-                    <TextInput
-                      :model-value="String(cell.value ?? '')"
-                      :aria-label="label"
-                      :placeholder="SettingPlaceholders[column.key]"
-                      autocomplete="off"
-                      @update:model-value="cell.setValue($event ?? '')"
-                      @blur="cell.onBlur"
-                    />
-                  </Field>
-                </settingRows.Field>
-              </template>
-            </RowsField>
-          </form.Field>
-          <form.Field name="smokeChecks" v-slot="list">
-            <RowsField
-              label="Smoke checks"
-              add-label="Add check"
-              :columns="CheckColumns"
-              :rows="checkRows.rows"
-              :errors="list.errors"
-              @add="checkRows.push({ service: '', path: '/health', status: 200 })"
-              @remove="checkRows.remove"
-            >
-              <template #cell="{ row, column, label }">
-                <checkRows.Field :index="row.index" :name="column.key" v-slot="cell">
-                  <Field class="min-w-0">
-                    <NumberInput
-                      v-if="column.key === 'status'"
-                      :model-value="Number(cell.value)"
-                      :aria-label="label"
-                      @update:model-value="cell.setValue($event ?? 0)"
-                      @blur="cell.onBlur"
-                    />
-                    <TextInput
-                      v-else
-                      :model-value="String(cell.value ?? '')"
-                      :aria-label="label"
-                      :placeholder="CheckPlaceholders[column.key]"
-                      autocomplete="off"
-                      @update:model-value="cell.setValue($event ?? '')"
-                      @blur="cell.onBlur"
-                    />
-                  </Field>
-                </checkRows.Field>
-              </template>
-            </RowsField>
-          </form.Field>
+          <RowsField
+            v-else
+            label="Host settings files (optional)"
+            add-label="Add service"
+            :columns="SettingColumns"
+            :rows="settingRows.rows"
+            :errors="form.field('settings').errors"
+            @add="settingRows.push({ service: '', path: '' })"
+            @remove="settingRows.remove"
+          >
+            <template #cell="{ row, column, label }">
+              <Field class="min-w-0" :field="settingRows.field(row.index, column.key)" v-slot="{ field: cell }">
+                <TextInput
+                  :model-value="String(cell.value ?? '')"
+                  :aria-label="label"
+                  :placeholder="SettingPlaceholders[column.key]"
+                  autocomplete="off"
+                  @update:model-value="cell.setValue($event ?? '')"
+                  @blur="cell.onBlur"
+                />
+              </Field>
+            </template>
+          </RowsField>
+          <RowsField
+            label="Smoke checks"
+            add-label="Add check"
+            :columns="CheckColumns"
+            :rows="checkRows.rows"
+            :errors="form.field('smokeChecks').errors"
+            @add="checkRows.push({ service: '', path: '/health', status: 200 })"
+            @remove="checkRows.remove"
+          >
+            <template #cell="{ row, column, label }">
+              <Field class="min-w-0" :field="checkRows.field(row.index, column.key)" v-slot="{ field: cell }">
+                <NumberInput
+                  v-if="column.key === 'status'"
+                  :model-value="Number(cell.value)"
+                  :aria-label="label"
+                  @update:model-value="cell.setValue($event ?? 0)"
+                  @blur="cell.onBlur"
+                />
+                <TextInput
+                  v-else
+                  :model-value="String(cell.value ?? '')"
+                  :aria-label="label"
+                  :placeholder="CheckPlaceholders[column.key]"
+                  autocomplete="off"
+                  @update:model-value="cell.setValue($event ?? '')"
+                  @blur="cell.onBlur"
+                />
+              </Field>
+            </template>
+          </RowsField>
           <!-- The product declares its sites and Wheelhouse derives their hosts (decisions 47, 68), so nothing is typed. -->
           <fieldset class="flex flex-col gap-2">
             <legend class="mb-1 text-sm font-medium">Site hosts</legend>

@@ -89,38 +89,30 @@ useFormDialogSession(form, { open: () => props.open, initialValues: freshServerF
       <form class="flex min-h-0 flex-1 flex-col" @submit="form.handleSubmit">
         <ModalBody class="flex flex-col gap-4">
           <div class="grid gap-4 sm:grid-cols-2">
-            <form.Field name="slug" is-required v-slot="field">
-              <Field label="Slug">
-                <TextInput v-model="field.value" autocomplete="off" autocapitalize="off" placeholder="ocharo-vps" @blur="field.onBlur" />
-              </Field>
-            </form.Field>
-            <form.Field name="name" is-required v-slot="field">
-              <Field label="Name"><TextInput v-model="field.value" autocomplete="off" @blur="field.onBlur" /></Field>
-            </form.Field>
-            <form.Field name="provider" is-required v-slot="field">
-              <Field label="Provider">
-                <SelectPicker v-model="field.value"
-                  ><SelectPickerTrigger aria-label="Provider"><SelectPickerValue /></SelectPickerTrigger
-                  ><SelectPickerContent
-                    ><SelectPickerItem
-                      v-for="value in FreshServerProviders"
-                      :key="value"
-                      :item-key="value"
-                      :label="VpsProviderLabels[value]" /></SelectPickerContent
-                ></SelectPicker>
-              </Field>
-            </form.Field>
-            <form.Field name="region" is-required v-slot="field">
-              <Field label="Region">
-                <TextInput v-model="field.value" autocomplete="off" placeholder="eu-central" @blur="field.onBlur" />
-              </Field>
-            </form.Field>
-          </div>
-          <form.Field name="publicAddress" is-required v-slot="field">
-            <Field label="Public IP">
-              <TextInput v-model="field.value" autocomplete="off" placeholder="203.0.113.10" @blur="field.onBlur" />
+            <Field label="Slug" is-required :field="form.field('slug')" v-slot="{ field }">
+              <TextInput v-model="field.value" autocomplete="off" autocapitalize="off" placeholder="ocharo-vps" @blur="field.onBlur" />
             </Field>
-          </form.Field>
+            <Field label="Name" is-required :field="form.field('name')" v-slot="{ field }">
+              <TextInput v-model="field.value" autocomplete="off" @blur="field.onBlur" />
+            </Field>
+            <Field label="Provider" is-required :field="form.field('provider')" v-slot="{ field }">
+              <SelectPicker v-model="field.value"
+                ><SelectPickerTrigger aria-label="Provider"><SelectPickerValue /></SelectPickerTrigger
+                ><SelectPickerContent
+                  ><SelectPickerItem
+                    v-for="value in FreshServerProviders"
+                    :key="value"
+                    :item-key="value"
+                    :label="VpsProviderLabels[value]" /></SelectPickerContent
+              ></SelectPicker>
+            </Field>
+            <Field label="Region" is-required :field="form.field('region')" v-slot="{ field }">
+              <TextInput v-model="field.value" autocomplete="off" placeholder="eu-central" @blur="field.onBlur" />
+            </Field>
+          </div>
+          <Field label="Public IP" is-required :field="form.field('publicAddress')" v-slot="{ field }">
+            <TextInput v-model="field.value" autocomplete="off" placeholder="203.0.113.10" @blur="field.onBlur" />
+          </Field>
           <Alert v-if="form.state.submitError" severity="danger" :description="failureReason(form.state.submitError)" />
         </ModalBody>
         <ModalFooter>

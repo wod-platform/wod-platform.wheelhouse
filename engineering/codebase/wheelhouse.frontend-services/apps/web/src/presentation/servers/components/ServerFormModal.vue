@@ -104,112 +104,106 @@ async function remove(): Promise<void> {
       <form class="flex min-h-0 flex-1 flex-col" @submit="form.handleSubmit">
         <ModalBody class="flex flex-col gap-4">
           <div class="grid gap-4 sm:grid-cols-2">
-            <form.Field v-if="!server" name="slug" is-required v-slot="field">
-              <Field label="Slug" helper="Its SSH identity goes in ssh/<slug>/ on the control host">
-                <TextInput v-model="field.value" autocomplete="off" placeholder="hel1" @blur="field.onBlur" />
-              </Field>
-            </form.Field>
-            <form.Field name="name" is-required v-slot="field">
-              <Field label="Name"><TextInput v-model="field.value" autocomplete="off" @blur="field.onBlur" /></Field>
-            </form.Field>
-            <form.Field name="provider" is-required v-slot="field">
-              <Field label="Provider">
-                <SelectPicker
-                  v-model="field.value"
-                  ><SelectPickerTrigger aria-label="Provider"><SelectPickerValue /></SelectPickerTrigger
-                  ><SelectPickerContent
-                    ><SelectPickerItem
-                      v-for="value in Object.values(VpsProvider)"
-                      :key="value"
-                      :item-key="value"
-                      :label="VpsProviderLabels[value]"
-                  /></SelectPickerContent
-                ></SelectPicker>
-              </Field>
-            </form.Field>
-            <form.Field name="region" is-required v-slot="field">
-              <Field label="Region">
-                <TextInput v-model="field.value" autocomplete="off" placeholder="hel1" @blur="field.onBlur" />
-              </Field>
-            </form.Field>
+            <Field
+              v-if="!server"
+              label="Slug"
+              helper="Its SSH identity goes in ssh/<slug>/ on the control host"
+              is-required
+              :field="form.field('slug')"
+              v-slot="{ field }"
+            >
+              <TextInput v-model="field.value" autocomplete="off" placeholder="hel1" @blur="field.onBlur" />
+            </Field>
+            <Field label="Name" is-required :field="form.field('name')" v-slot="{ field }">
+              <TextInput v-model="field.value" autocomplete="off" @blur="field.onBlur" />
+            </Field>
+            <Field label="Provider" is-required :field="form.field('provider')" v-slot="{ field }">
+              <SelectPicker
+                v-model="field.value"
+                ><SelectPickerTrigger aria-label="Provider"><SelectPickerValue /></SelectPickerTrigger
+                ><SelectPickerContent
+                  ><SelectPickerItem
+                    v-for="value in Object.values(VpsProvider)"
+                    :key="value"
+                    :item-key="value"
+                    :label="VpsProviderLabels[value]"
+                /></SelectPickerContent
+              ></SelectPicker>
+            </Field>
+            <Field label="Region" is-required :field="form.field('region')" v-slot="{ field }">
+              <TextInput v-model="field.value" autocomplete="off" placeholder="hel1" @blur="field.onBlur" />
+            </Field>
           </div>
           <div class="grid gap-4 sm:grid-cols-[minmax(0,1fr)_9rem_7rem]">
-            <form.Field name="host" is-required v-slot="field">
-              <Field label="Host">
-                <TextInput v-model="field.value" autocomplete="off" placeholder="vps.example.net" @blur="field.onBlur" />
-              </Field>
-            </form.Field>
-            <form.Field name="sshUser" is-required v-slot="field">
-              <Field label="SSH user"><TextInput v-model="field.value" autocomplete="off" @blur="field.onBlur" /></Field>
-            </form.Field>
-            <form.Field name="sshPort" is-required v-slot="field">
-              <Field label="SSH port"><NumberInput v-model="field.value" @blur="field.onBlur" /></Field>
-            </form.Field>
-          </div>
-          <form.Field name="consoleUrl" v-slot="field">
-            <Field label="Console address" :helper="consoleHelper">
-              <TextInput
-                v-model="field.value"
-                autocomplete="off"
-                inputmode="url"
-                :placeholder="providerConsole ?? 'https://'"
-                @blur="field.onBlur"
-              />
+            <Field label="Host" is-required :field="form.field('host')" v-slot="{ field }">
+              <TextInput v-model="field.value" autocomplete="off" placeholder="vps.example.net" @blur="field.onBlur" />
             </Field>
-          </form.Field>
+            <Field label="SSH user" is-required :field="form.field('sshUser')" v-slot="{ field }">
+              <TextInput v-model="field.value" autocomplete="off" @blur="field.onBlur" />
+            </Field>
+            <Field label="SSH port" is-required :field="form.field('sshPort')" v-slot="{ field }">
+              <NumberInput v-model="field.value" @blur="field.onBlur" />
+            </Field>
+          </div>
+          <Field label="Console address" :helper="consoleHelper" :field="form.field('consoleUrl')" v-slot="{ field }">
+            <TextInput
+              v-model="field.value"
+              autocomplete="off"
+              inputmode="url"
+              :placeholder="providerConsole ?? 'https://'"
+              @blur="field.onBlur"
+            />
+          </Field>
           <fieldset class="flex flex-col gap-4">
             <legend class="mb-1 text-sm font-medium">Ingress</legend>
             <div class="grid gap-4 sm:grid-cols-3">
-              <form.Field name="scheme" v-slot="field">
-                <Field label="Scheme">
-                  <SelectPicker v-model="field.value"
-                    ><SelectPickerTrigger aria-label="Scheme"><SelectPickerValue /></SelectPickerTrigger
-                    ><SelectPickerContent
-                      ><SelectPickerItem item-key="https" label="https" /><SelectPickerItem item-key="http" label="http"
-                    /></SelectPickerContent
-                  ></SelectPicker>
-                </Field>
-              </form.Field>
-              <form.Field name="port" v-slot="field">
-                <Field label="Port"><NumberInput v-model="field.value" @blur="field.onBlur" /></Field>
-              </form.Field>
-              <form.Field name="certResolver" v-slot="field">
-                <Field label="Certificate resolver">
-                  <TextInput v-model="field.value" autocomplete="off" @blur="field.onBlur" />
-                </Field>
-              </form.Field>
+              <Field label="Scheme" :field="form.field('scheme')" v-slot="{ field }">
+                <SelectPicker v-model="field.value"
+                  ><SelectPickerTrigger aria-label="Scheme"><SelectPickerValue /></SelectPickerTrigger
+                  ><SelectPickerContent
+                    ><SelectPickerItem item-key="https" label="https" /><SelectPickerItem item-key="http" label="http"
+                  /></SelectPickerContent
+                ></SelectPicker>
+              </Field>
+              <Field label="Port" :field="form.field('port')" v-slot="{ field }">
+                <NumberInput v-model="field.value" @blur="field.onBlur" />
+              </Field>
+              <Field label="Certificate resolver" :field="form.field('certResolver')" v-slot="{ field }">
+                <TextInput v-model="field.value" autocomplete="off" @blur="field.onBlur" />
+              </Field>
             </div>
             <div class="grid gap-4 sm:grid-cols-2">
-              <form.Field name="entryPoints" v-slot="field">
-                <Field label="Entry points"><TagsInput v-model="field.value" placeholder="websecure" /></Field>
-              </form.Field>
-              <form.Field name="privateEntryPoints" v-slot="field">
-                <Field label="Private entry points"><TagsInput v-model="field.value" /></Field>
-              </form.Field>
-            </div>
-            <form.Field name="pattern" v-slot="field">
-              <Field label="Host pattern" helper="For sites a target leaves unnamed; prod on a VPS names its own">
-                <TextInput
-                  v-model="field.value"
-                  autocomplete="off"
-                  placeholder="{site}-{product}.{environment}.preview.example"
-                  @blur="field.onBlur"
-                />
+              <Field label="Entry points" :field="form.field('entryPoints')" v-slot="{ field }">
+                <TagsInput v-model="field.value" placeholder="websecure" />
               </Field>
-            </form.Field>
+              <Field label="Private entry points" :field="form.field('privateEntryPoints')" v-slot="{ field }">
+                <TagsInput v-model="field.value" />
+              </Field>
+            </div>
+            <Field
+              label="Host pattern"
+              helper="For sites a target leaves unnamed; prod on a VPS names its own"
+              :field="form.field('pattern')"
+              v-slot="{ field }"
+            >
+              <TextInput
+                v-model="field.value"
+                autocomplete="off"
+                placeholder="{site}-{product}.{environment}.preview.example"
+                @blur="field.onBlur"
+              />
+            </Field>
             <!-- Recorded by enrollment and kit refresh, never typed: public sites' baseline hosts name it. -->
             <Field v-if="props.server?.ingress.publicAddress" label="Public address" is-read-only>
               <TextInput :model-value="props.server.ingress.publicAddress" autocomplete="off" />
             </Field>
             <div class="grid gap-4 sm:grid-cols-2">
-              <form.Field name="probe" v-slot="field">
-                <Field label="Probe">
-                  <TextInput v-model="field.value" autocomplete="off" placeholder="http://ingress:80" @blur="field.onBlur" />
-                </Field>
-              </form.Field>
-              <form.Field name="privateProbe" v-slot="field">
-                <Field label="Private probe"><TextInput v-model="field.value" autocomplete="off" @blur="field.onBlur" /></Field>
-              </form.Field>
+              <Field label="Probe" :field="form.field('probe')" v-slot="{ field }">
+                <TextInput v-model="field.value" autocomplete="off" placeholder="http://ingress:80" @blur="field.onBlur" />
+              </Field>
+              <Field label="Private probe" :field="form.field('privateProbe')" v-slot="{ field }">
+                <TextInput v-model="field.value" autocomplete="off" @blur="field.onBlur" />
+              </Field>
             </div>
           </fieldset>
           <Alert

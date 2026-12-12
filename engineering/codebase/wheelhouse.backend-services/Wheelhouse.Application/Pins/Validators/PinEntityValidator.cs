@@ -9,6 +9,8 @@ public sealed class PinEntityValidator : AbstractValidator<PinEntity>
     /// <summary>Configures the rules a stored pin holds: its kind is one the app knows.</summary>
     public PinEntityValidator()
     {
+        RuleLevelCascadeMode = CascadeMode.Stop;
+
         RuleFor(x => x.Kind).IsInEnum();
     }
 }

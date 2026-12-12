@@ -136,49 +136,67 @@ function changeLogin(value: string): void {
             <OneTimeKeyBlock v-else-if="key" :one-time-key="key" :login-user="loginUser" :address="publicAddress" />
           </section>
           <div class="grid gap-4 sm:grid-cols-[minmax(0,1fr)_7rem]">
-            <form.Field name="publicAddress" is-required :is-read-only="addressFixed" v-slot="field">
-              <Field label="Public address" v-bind="addressFixed ? { helper: 'Fixed once the first contact succeeded' } : {}">
-                <TextInput v-model="field.value" autocomplete="off" placeholder="203.0.113.10" @blur="field.onBlur" />
-              </Field>
-            </form.Field>
-            <form.Field name="sshPort" is-required v-slot="field">
-              <Field label="SSH port"><NumberInput v-model="field.value" @blur="field.onBlur" /></Field>
-            </form.Field>
-          </div>
-          <div class="grid gap-4 sm:grid-cols-2">
-            <form.Field name="loginUser" is-required v-slot="field">
-              <Field label="Sign-in account" helper="root on a root-only image such as Contabo">
-                <TextInput
-                  :model-value="field.value"
-                  autocomplete="off"
-                  autocapitalize="off"
-                  @update:model-value="changeLogin(String($event ?? ''))"
-                  @blur="field.onBlur"
-                />
-              </Field>
-            </form.Field>
-            <form.Field name="admin" is-required :is-read-only="loginUser.trim() !== 'root'" v-slot="field">
-              <Field label="Administrator" v-bind="loginUser.trim() !== 'root' ? { helper: 'The sign-in account itself' } : {}">
-                <TextInput v-model="field.value" autocomplete="off" autocapitalize="off" @blur="field.onBlur" />
-              </Field>
-            </form.Field>
-          </div>
-          <form.Field name="adminKey" v-slot="field">
-            <Field label="Administrator SSH public key" helper="Only when the administrator does not exist yet">
-              <TextAreaInput v-model="field.value" :rows="2" spellcheck="false" placeholder="ssh-ed25519 AAAA…" @blur="field.onBlur" />
+            <Field
+              label="Public address"
+              v-bind="addressFixed ? { helper: 'Fixed once the first contact succeeded' } : {}"
+              is-required
+              :is-read-only="addressFixed"
+              :field="form.field('publicAddress')"
+              v-slot="{ field }"
+            >
+              <TextInput v-model="field.value" autocomplete="off" placeholder="203.0.113.10" @blur="field.onBlur" />
             </Field>
-          </form.Field>
+            <Field label="SSH port" is-required :field="form.field('sshPort')" v-slot="{ field }">
+              <NumberInput v-model="field.value" @blur="field.onBlur" />
+            </Field>
+          </div>
           <div class="grid gap-4 sm:grid-cols-2">
-            <form.Field name="tailnetHostname" is-required v-slot="field">
-              <Field label="Tailnet hostname">
-                <TextInput v-model="field.value" autocomplete="off" autocapitalize="off" @blur="field.onBlur" />
-              </Field>
-            </form.Field>
-            <form.Field name="expectedHostKey" v-slot="field">
-              <Field label="Host key fingerprint" helper="From the provider's console; optional">
-                <TextInput v-model="field.value" autocomplete="off" spellcheck="false" placeholder="SHA256:…" @blur="field.onBlur" />
-              </Field>
-            </form.Field>
+            <Field
+              label="Sign-in account"
+              helper="root on a root-only image such as Contabo"
+              is-required
+              :field="form.field('loginUser')"
+              v-slot="{ field }"
+            >
+              <TextInput
+                :model-value="field.value"
+                autocomplete="off"
+                autocapitalize="off"
+                @update:model-value="changeLogin(String($event ?? ''))"
+                @blur="field.onBlur"
+              />
+            </Field>
+            <Field
+              label="Administrator"
+              v-bind="loginUser.trim() !== 'root' ? { helper: 'The sign-in account itself' } : {}"
+              is-required
+              :is-read-only="loginUser.trim() !== 'root'"
+              :field="form.field('admin')"
+              v-slot="{ field }"
+            >
+              <TextInput v-model="field.value" autocomplete="off" autocapitalize="off" @blur="field.onBlur" />
+            </Field>
+          </div>
+          <Field
+            label="Administrator SSH public key"
+            helper="Only when the administrator does not exist yet"
+            :field="form.field('adminKey')"
+            v-slot="{ field }"
+          >
+            <TextAreaInput v-model="field.value" :rows="2" spellcheck="false" placeholder="ssh-ed25519 AAAA…" @blur="field.onBlur" />
+          </Field>
+          <div class="grid gap-4 sm:grid-cols-2">
+            <Field label="Tailnet hostname" is-required :field="form.field('tailnetHostname')" v-slot="{ field }">
+              <TextInput v-model="field.value" autocomplete="off" autocapitalize="off" @blur="field.onBlur" />
+            </Field>
+            <Field
+              label="Host key fingerprint"
+              helper="From the provider's console; optional"
+              :field="form.field('expectedHostKey')"
+              v-slot="{ field }"
+            >
+              <TextInput v-model="field.value" autocomplete="off" spellcheck="false" placeholder="SHA256:…" @blur="field.onBlur" />
+            </Field>
           </div>
           <Alert v-if="form.state.submitError" severity="danger" :description="failureReason(form.state.submitError)" />
         </ModalBody>

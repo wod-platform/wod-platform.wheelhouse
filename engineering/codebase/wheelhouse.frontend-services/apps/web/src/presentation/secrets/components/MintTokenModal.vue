@@ -108,15 +108,19 @@ function close(open: boolean): void {
       </template>
       <form v-else @submit="form.handleSubmit">
         <ModalBody class="flex flex-col gap-4">
-          <form.Field name="name" is-required v-slot="field">
-            <Field label="Name" helper="Who uses it, e.g. management">
-              <TextInput
-                v-model="field.value"
-                autocomplete="off"
-                @blur="field.onBlur"
-              />
-            </Field>
-          </form.Field>
+          <Field
+            label="Name"
+            helper="Who uses it, e.g. management"
+            is-required
+            :field="form.field('name')"
+            v-slot="{ field }"
+          >
+            <TextInput
+              v-model="field.value"
+              autocomplete="off"
+              @blur="field.onBlur"
+            />
+          </Field>
           <Alert
             v-if="form.state.submitError"
             severity="danger"

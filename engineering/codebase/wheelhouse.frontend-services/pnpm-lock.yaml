@@ -14,8 +14,8 @@ importers:
         specifier: ^5.108.7
         version: 5.108.7(vue@3.5.47(typescript@6.0.3))
       '@wod-sdk-beta/fe':
-        specifier: 0.0.90
-        version: 0.0.90(@tanstack/vue-form@1.33.6(vue@3.5.47(typescript@6.0.3)))(@tanstack/vue-query@5.108.7(vue@3.5.47(typescript@6.0.3)))(@vue/test-utils@2.6.0(@vue/compiler-dom@3.5.47)(@vue/server-renderer@3.5.47)(vue@3.5.47(typescript@6.0.3)))(tailwindcss@4.3.5)(vue-router@4.6.4(vue@3.5.47(typescript@6.0.3)))(vue@3.5.47(typescript@6.0.3))
+        specifier: 0.0.97
+        version: 0.0.97(@tanstack/vue-form@1.33.6(vue@3.5.47(typescript@6.0.3)))(@tanstack/vue-query@5.108.7(vue@3.5.47(typescript@6.0.3)))(@vue/test-utils@2.6.0(@vue/compiler-dom@3.5.47)(@vue/server-renderer@3.5.47)(vue@3.5.47(typescript@6.0.3)))(tailwindcss@4.3.5)(vue-router@4.6.4(vue@3.5.47(typescript@6.0.3)))(vue@3.5.47(typescript@6.0.3))
       lucide-vue-next:
         specifier: ^0.460.0
         version: 0.460.0(vue@3.5.47(typescript@6.0.3))
@@ -591,8 +591,8 @@ packages:
       '@vue/server-renderer':
         optional: true
 
-  '@wod-sdk-beta/fe@0.0.90':
-    resolution: {integrity: sha512-QtWMRPnnzAPFmsQnEXeII3HdvskKWLXNaTJXTsddgnHwyxypc28uNLFzLP4OHfIUv64k8NOwTUXabLCDTICt6g==, tarball: https://npm.pkg.github.com/download/@wod-sdk-beta/fe/0.0.90/7bff94cc4b53a513dbdfb8761ec73d0c600ed1af}
+  '@wod-sdk-beta/fe@0.0.97':
+    resolution: {integrity: sha512-tdVBRzJt/3qw+sZu35INxIkMh1VB2vWhZr3aM8yW3wH1ACirat/gqOzPlZHz74DvrQ0Y3VDXq5vvAImdAyNhRQ==, tarball: https://npm.pkg.github.com/download/@wod-sdk-beta/fe/0.0.97/d897c00c9dba31d67aa6443db45c100f65e4f868}
     engines: {node: '>=20.0.0'}
     peerDependencies:
       '@tanstack/vue-form': ^1.0.0
@@ -1439,7 +1439,7 @@ snapshots:
     optionalDependencies:
       '@vue/server-renderer': 3.5.47
 
-  '@wod-sdk-beta/fe@0.0.90(@tanstack/vue-form@1.33.6(vue@3.5.47(typescript@6.0.3)))(@tanstack/vue-query@5.108.7(vue@3.5.47(typescript@6.0.3)))(@vue/test-utils@2.6.0(@vue/compiler-dom@3.5.47)(@vue/server-renderer@3.5.47)(vue@3.5.47(typescript@6.0.3)))(tailwindcss@4.3.5)(vue-router@4.6.4(vue@3.5.47(typescript@6.0.3)))(vue@3.5.47(typescript@6.0.3))':
+  '@wod-sdk-beta/fe@0.0.97(@tanstack/vue-form@1.33.6(vue@3.5.47(typescript@6.0.3)))(@tanstack/vue-query@5.108.7(vue@3.5.47(typescript@6.0.3)))(@vue/test-utils@2.6.0(@vue/compiler-dom@3.5.47)(@vue/server-renderer@3.5.47)(vue@3.5.47(typescript@6.0.3)))(tailwindcss@4.3.5)(vue-router@4.6.4(vue@3.5.47(typescript@6.0.3)))(vue@3.5.47(typescript@6.0.3))':
     dependencies:
       '@floating-ui/vue': 1.1.11(vue@3.5.47(typescript@6.0.3))
       '@tanstack/vue-form': 1.33.6(vue@3.5.47(typescript@6.0.3))

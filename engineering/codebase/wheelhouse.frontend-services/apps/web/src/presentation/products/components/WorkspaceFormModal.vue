@@ -66,19 +66,22 @@ useFormDialogSession(form, {
       </ModalHeader>
       <form class="flex min-h-0 flex-1 flex-col" @submit="form.handleSubmit">
         <ModalBody class="flex flex-col gap-4">
-          <form.Field v-if="!workspace" name="slug" is-required v-slot="field">
-            <Field label="Slug" helper="Its address, /w/slug; it never changes">
-              <TextInput v-model="field.value" autocomplete="off" placeholder="platform" @blur="field.onBlur" />
-            </Field>
-          </form.Field>
-          <form.Field name="name" is-required v-slot="field">
-            <Field label="Name"><TextInput v-model="field.value" autocomplete="off" @blur="field.onBlur" /></Field>
-          </form.Field>
-          <form.Field name="description" v-slot="field">
-            <Field label="Description">
-              <TextAreaInput v-model="field.value" :rows="2" @blur="field.onBlur" />
-            </Field>
-          </form.Field>
+          <Field
+            v-if="!workspace"
+            label="Slug"
+            helper="Its address, /w/slug; it never changes"
+            is-required
+            :field="form.field('slug')"
+            v-slot="{ field }"
+          >
+            <TextInput v-model="field.value" autocomplete="off" placeholder="platform" @blur="field.onBlur" />
+          </Field>
+          <Field label="Name" is-required :field="form.field('name')" v-slot="{ field }">
+            <TextInput v-model="field.value" autocomplete="off" @blur="field.onBlur" />
+          </Field>
+          <Field label="Description" :field="form.field('description')" v-slot="{ field }">
+            <TextAreaInput v-model="field.value" :rows="2" @blur="field.onBlur" />
+          </Field>
           <Alert v-if="form.state.submitError" severity="danger" :description="failureReason(form.state.submitError)" />
         </ModalBody>
         <ModalFooter class="justify-end gap-2">

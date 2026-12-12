@@ -128,80 +128,91 @@ async function remove(): Promise<void> {
       </ModalHeader>
       <form class="flex min-h-0 flex-1 flex-col" @submit="form.handleSubmit">
         <ModalBody class="flex flex-col gap-4">
-          <form.Field v-if="!product" name="slug" is-required v-slot="field">
-            <Field label="Slug" helper="Targets, bundles and URLs know it by this; it never changes">
-              <TextInput v-model="field.value" autocomplete="off" placeholder="foreverpin" @blur="field.onBlur" />
-            </Field>
-          </form.Field>
+          <Field
+            v-if="!product"
+            label="Slug"
+            helper="Targets, bundles and URLs know it by this; it never changes"
+            is-required
+            :field="form.field('slug')"
+            v-slot="{ field }"
+          >
+            <TextInput v-model="field.value" autocomplete="off" placeholder="foreverpin" @blur="field.onBlur" />
+          </Field>
           <p v-if="identityNote" class="text-xs text-muted-foreground">{{ identityNote }}</p>
-          <form.Field name="name" is-required v-slot="field">
-            <Field label="Name" :is-read-only="identityReadOnly">
-              <TextInput v-model="field.value" autocomplete="off" @blur="field.onBlur" />
-            </Field>
-          </form.Field>
-          <form.Field name="description" v-slot="field">
-            <Field label="Description" :is-read-only="identityReadOnly">
-              <TextAreaInput v-model="field.value" :rows="2" @blur="field.onBlur" />
-            </Field>
-          </form.Field>
+          <Field
+            label="Name"
+            :is-read-only="identityReadOnly"
+            is-required
+            :field="form.field('name')"
+            v-slot="{ field }"
+          >
+            <TextInput v-model="field.value" autocomplete="off" @blur="field.onBlur" />
+          </Field>
+          <Field
+            label="Description"
+            :is-read-only="identityReadOnly"
+            :field="form.field('description')"
+            v-slot="{ field }"
+          >
+            <TextAreaInput v-model="field.value" :rows="2" @blur="field.onBlur" />
+          </Field>
           <Field v-if="product?.homepage" label="Homepage" is-read-only>
             <TextInput :model-value="product.homepage" autocomplete="off" />
           </Field>
           <div class="grid items-end gap-4 sm:grid-cols-[minmax(0,1fr)_auto]">
-            <form.Field name="workspaceId" v-slot="field">
-              <Field label="Workspace" v-bind="product ? {} : { helper: 'Left empty, it joins the default workspace' }">
-                <SelectPicker
-                  :model-value="field.value"
-                  @update:model-value="(value: unknown) => field.setValue(typeof value === 'string' ? value : null)"
-                  ><SelectPickerTrigger aria-label="Workspace"
-                    ><SelectPickerValue placeholder="Choose a workspace" /></SelectPickerTrigger
-                  ><SelectPickerContent
-                    ><SelectPickerItem
-                      v-for="workspace in props.workspaces"
-                      :key="workspace.id"
-                      :item-key="workspace.id"
-                      :label="workspace.name"
-                      >{{ workspace.name }}</SelectPickerItem
-                    ></SelectPickerContent
-                  ></SelectPicker
-                >
-              </Field>
-            </form.Field>
-            <form.Field name="active" v-slot="field">
-              <SwitchField v-model="field.value" label="Active" wrapper-class-name="pb-2" />
-            </form.Field>
-          </div>
-          <div class="grid gap-4 sm:grid-cols-[minmax(0,1fr)_10rem]">
-            <form.Field name="repository" is-required v-slot="field">
-              <Field label="Repository">
-                <TextInput v-model="field.value" autocomplete="off" placeholder="owner/name" @blur="field.onBlur" />
-              </Field>
-            </form.Field>
-            <form.Field name="defaultBranch" is-required v-slot="field">
-              <Field label="Default branch"><TextInput v-model="field.value" autocomplete="off" @blur="field.onBlur" /></Field>
-            </form.Field>
-          </div>
-          <form.Field name="deploy" v-slot="field">
-            <Field label="Deployed by">
+            <Field
+              label="Workspace"
+              v-bind="product ? {} : { helper: 'Left empty, it joins the default workspace' }"
+              :field="form.field('workspaceId')"
+              v-slot="{ field }"
+            >
               <SelectPicker
                 :model-value="field.value"
-                @update:model-value="(value: unknown) => chooseDeploy(field.setValue, value as ProductDeploy)"
-                ><SelectPickerTrigger aria-label="Deployed by"><SelectPickerValue /></SelectPickerTrigger
+                @update:model-value="(value: unknown) => field.setValue(typeof value === 'string' ? value : null)"
+                ><SelectPickerTrigger aria-label="Workspace"
+                  ><SelectPickerValue placeholder="Choose a workspace" /></SelectPickerTrigger
                 ><SelectPickerContent
                   ><SelectPickerItem
-                    v-for="mode in Object.values(ProductDeploy)"
-                    :key="mode"
-                    :item-key="mode"
-                    :label="ProductDeployLabels[mode]"
-                    >{{ ProductDeployLabels[mode] }}</SelectPickerItem
+                    v-for="workspace in props.workspaces"
+                    :key="workspace.id"
+                    :item-key="workspace.id"
+                    :label="workspace.name"
+                    >{{ workspace.name }}</SelectPickerItem
                   ></SelectPickerContent
                 ></SelectPicker
               >
             </Field>
-          </form.Field>
-          <form.Field name="publishes" v-slot="field">
+            <Field :field="form.field('active')" v-slot="{ field }">
+              <SwitchField v-model="field.value" label="Active" wrapper-class-name="pb-2" />
+            </Field>
+          </div>
+          <div class="grid gap-4 sm:grid-cols-[minmax(0,1fr)_10rem]">
+            <Field label="Repository" is-required :field="form.field('repository')" v-slot="{ field }">
+              <TextInput v-model="field.value" autocomplete="off" placeholder="owner/name" @blur="field.onBlur" />
+            </Field>
+            <Field label="Default branch" is-required :field="form.field('defaultBranch')" v-slot="{ field }">
+              <TextInput v-model="field.value" autocomplete="off" @blur="field.onBlur" />
+            </Field>
+          </div>
+          <Field label="Deployed by" :field="form.field('deploy')" v-slot="{ field }">
+            <SelectPicker
+              :model-value="field.value"
+              @update:model-value="(value: unknown) => chooseDeploy(field.setValue, value as ProductDeploy)"
+              ><SelectPickerTrigger aria-label="Deployed by"><SelectPickerValue /></SelectPickerTrigger
+              ><SelectPickerContent
+                ><SelectPickerItem
+                  v-for="mode in Object.values(ProductDeploy)"
+                  :key="mode"
+                  :item-key="mode"
+                  :label="ProductDeployLabels[mode]"
+                  >{{ ProductDeployLabels[mode] }}</SelectPickerItem
+                ></SelectPickerContent
+              ></SelectPicker
+            >
+          </Field>
+          <Field :field="form.field('publishes')" v-slot="{ field }">
             <SwitchField v-model="field.value" label="Publishes releases" />
-          </form.Field>
+          </Field>
           <!-- The host derives the asset, the build workflow and the images from the repository, so nothing is typed. -->
           <ReleaseSourceFields v-if="form.state.values.publishes" :query="releaseSourceQuery" />
           <!-- Saved on their own as they are switched, apart from the form. -->

@@ -11,6 +11,8 @@ public sealed class ServerEntityValidator : AbstractValidator<ServerEntity>
     /// <summary>Configures the rules a stored server holds: the ones its creation request states for its own fields.</summary>
     public ServerEntityValidator()
     {
+        RuleLevelCascadeMode = CascadeMode.Stop;
+
         RuleFor(x => x.Slug).MustBeNameSlug();
         RuleFor(x => x.Name).MustBeDisplayName();
         RuleFor(x => x.Provider).IsInEnum();

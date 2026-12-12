@@ -18,7 +18,7 @@ COPY wheelhouse.frontend-services/ ./
 ARG APP_VERSION
 RUN pnpm build
 
-# Matches global.json's 11.0.1xx band: the pin refuses a floating tag that moves to another band.
+# An exact tag, at or above global.json's 11.0.100 (rollForward latestFeature).
 FROM mcr.microsoft.com/dotnet/sdk:11.0.101 AS build
 ARG TARGETARCH
 WORKDIR /src

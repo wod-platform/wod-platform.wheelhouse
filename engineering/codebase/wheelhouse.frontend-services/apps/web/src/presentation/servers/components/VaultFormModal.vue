@@ -84,19 +84,28 @@ async function remove(): Promise<void> {
       </ModalHeader>
       <form class="flex min-h-0 flex-1 flex-col" @submit="form.handleSubmit">
         <ModalBody class="flex flex-col gap-4">
-          <form.Field v-if="!vault" name="slug" is-required v-slot="field">
-            <Field label="Slug" helper="Its password goes in vaults/<slug>/password on the control host">
-              <TextInput v-model="field.value" autocomplete="off" @blur="field.onBlur" />
-            </Field>
-          </form.Field>
-          <form.Field name="name" is-required v-slot="field">
-            <Field label="Name"><TextInput v-model="field.value" autocomplete="off" @blur="field.onBlur" /></Field>
-          </form.Field>
-          <form.Field name="url" is-required v-slot="field">
-            <Field label="Endpoint" helper="Reached from the control host, never from the browser">
-              <TextInput v-model="field.value" autocomplete="off" @blur="field.onBlur" />
-            </Field>
-          </form.Field>
+          <Field
+            v-if="!vault"
+            label="Slug"
+            helper="Its password goes in vaults/<slug>/password on the control host"
+            is-required
+            :field="form.field('slug')"
+            v-slot="{ field }"
+          >
+            <TextInput v-model="field.value" autocomplete="off" @blur="field.onBlur" />
+          </Field>
+          <Field label="Name" is-required :field="form.field('name')" v-slot="{ field }">
+            <TextInput v-model="field.value" autocomplete="off" @blur="field.onBlur" />
+          </Field>
+          <Field
+            label="Endpoint"
+            helper="Reached from the control host, never from the browser"
+            is-required
+            :field="form.field('url')"
+            v-slot="{ field }"
+          >
+            <TextInput v-model="field.value" autocomplete="off" @blur="field.onBlur" />
+          </Field>
           <Alert
             v-if="removeError || form.state.submitError"
             severity="danger"

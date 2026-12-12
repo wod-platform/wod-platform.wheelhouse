@@ -31,9 +31,14 @@ public sealed class InfraFollowerTests
         await host.StartAsync();
         try
         {
-            await Follower(host).ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(5));
-            _time.Advance(TimeSpan.FromHours(1));
+            // A job that is off keeps its loop, waiting for a reload, so the proof is that hours of ticks read nothing.
+            for (var tick = 0; tick < 20; tick++)
+            {
+                _time.Advance(TimeSpan.FromMinutes(10));
+                await Task.Delay(20);
+            }
             _gateway.Reads.Should().Be(0);
+            Follower(host).ExecuteTask!.IsFaulted.Should().BeFalse();
         }
         finally
         {

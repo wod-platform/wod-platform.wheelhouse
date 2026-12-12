@@ -114,11 +114,15 @@ function close(open: boolean): void {
       </template>
       <form v-else @submit="form.handleSubmit">
         <ModalBody class="flex flex-col gap-4">
-          <form.Field name="name" is-required v-slot="field">
-            <Field label="Name" helper="The program that presents it, e.g. Claude">
-              <TextInput v-model="field.value" autocomplete="off" @blur="field.onBlur" />
-            </Field>
-          </form.Field>
+          <Field
+            label="Name"
+            helper="The program that presents it, e.g. Claude"
+            is-required
+            :field="form.field('name')"
+            v-slot="{ field }"
+          >
+            <TextInput v-model="field.value" autocomplete="off" @blur="field.onBlur" />
+          </Field>
           <fieldset class="flex flex-col gap-2">
             <legend class="mb-1 text-sm font-medium">Scopes</legend>
             <CheckboxField

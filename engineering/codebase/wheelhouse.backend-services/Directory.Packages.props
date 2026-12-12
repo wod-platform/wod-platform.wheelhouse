@@ -1,8 +1,8 @@
 <Project>
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
-    <BackendSdkVersion>11.0.13-beta</BackendSdkVersion>
-    <IdentitySdkVersion>11.0.5-beta</IdentitySdkVersion>
+    <BackendSdkVersion>11.0.23-beta</BackendSdkVersion>
+    <IdentitySdkVersion>11.0.10-beta</IdentitySdkVersion>
   </PropertyGroup>
 
   <!-- be sdk: one family, bumped together. -->

@@ -11,6 +11,8 @@ public sealed class VaultEntityValidator : AbstractValidator<VaultEntity>
     /// <summary>Configures the rules a stored vault holds: the ones its creation request states for its own fields.</summary>
     public VaultEntityValidator()
     {
+        RuleLevelCascadeMode = CascadeMode.Stop;
+
         RuleFor(x => x.Slug).MustBeNameSlug();
         RuleFor(x => x.Name).MustBeDisplayName();
         RuleFor(x => x.Url).MustMatch(FormatPatternConstants.HttpEndpoint, "an address such as http://vault:8080");

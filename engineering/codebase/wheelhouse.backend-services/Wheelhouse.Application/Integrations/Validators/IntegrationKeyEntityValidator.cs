@@ -9,6 +9,8 @@ public sealed class IntegrationKeyEntityValidator : AbstractValidator<Integratio
     /// <summary>Configures the rules a stored key holds: the name its creation request states.</summary>
     public IntegrationKeyEntityValidator()
     {
+        RuleLevelCascadeMode = CascadeMode.Stop;
+
         // The name reaches the audit trail as `key:<name>`, so it stays short and plain.
         RuleFor(x => x.Name)
             .Matches("^[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}$")

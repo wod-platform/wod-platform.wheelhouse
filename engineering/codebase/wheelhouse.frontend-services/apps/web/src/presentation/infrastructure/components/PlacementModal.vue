@@ -105,29 +105,27 @@ function nodeOf(site: string, server: string): string {
       </ModalHeader>
       <form class="flex min-h-0 flex-1 flex-col" @submit="form.handleSubmit">
         <ModalBody class="flex flex-col gap-4">
-          <form.Field name="server" is-required v-slot="field">
-            <Field label="Server">
-              <SelectPicker v-model="field.value"
-                ><SelectPickerTrigger aria-label="Server"><SelectPickerValue placeholder="Choose a server" /></SelectPickerTrigger
-                ><SelectPickerContent
-                  ><SelectPickerItem
-                    v-for="server in eligible"
-                    :key="server.slug"
-                    :item-key="server.slug"
-                    :label="server.name" /></SelectPickerContent
-              ></SelectPicker>
-            </Field>
-          </form.Field>
+          <Field label="Server" is-required :field="form.field('server')" v-slot="{ field }">
+            <SelectPicker v-model="field.value"
+              ><SelectPickerTrigger aria-label="Server"><SelectPickerValue placeholder="Choose a server" /></SelectPickerTrigger
+              ><SelectPickerContent
+                ><SelectPickerItem
+                  v-for="server in eligible"
+                  :key="server.slug"
+                  :item-key="server.slug"
+                  :label="server.name" /></SelectPickerContent
+            ></SelectPicker>
+          </Field>
           <p v-if="!eligible.length" class="text-sm text-muted-foreground">Add a server first; the local rig keeps its own layout.</p>
-          <form.Field v-if="plan.databases.length" name="database" v-slot="field">
+          <Field v-if="plan.databases.length" :field="form.field('database')" v-slot="{ field }">
             <CheckboxField
               :model-value="field.value"
               label="Create dev and prod databases"
               :description="`${plan.databases.join(', ')} ${pluralize(plan.databases.length, 'needs', 'need')} PostgreSQL`"
               @update:model-value="field.setValue($event === true)"
             />
-          </form.Field>
-          <form.Field v-if="plan.sites.length" name="sites" v-slot="field">
+          </Field>
+          <Field v-if="plan.sites.length" :field="form.field('sites')" v-slot="{ field }">
             <fieldset class="flex flex-col gap-2">
               <legend class="mb-1 text-sm font-medium">Private sites</legend>
               <CheckboxField
@@ -144,7 +142,7 @@ function nodeOf(site: string, server: string): string {
                 >
               </CheckboxField>
             </fieldset>
-          </form.Field>
+          </Field>
           <p v-if="publicNote" class="text-xs text-muted-foreground">{{ publicNote }}</p>
           <Alert v-if="form.state.submitError" severity="danger" :description="failureReason(form.state.submitError)" />
         </ModalBody>

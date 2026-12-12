@@ -103,8 +103,8 @@ Reserve unit for I/O-free logic; everything user-facing is covered e2e. Full rul
   InertPill, Heading, Text, EmptyState, Alert, Spinner, TextInput, …) before hand-rolling. Tailwind v4 wiring: `index.css`
   imports `tailwindcss` + `@wod-sdk-beta/fe/styles.css` and `@source`s the package's `dist` so its
   utility classes are generated. Shared capability gaps belong in the SDK. Product composition stays local.
-- **Backend → be sdk `WoD.Sdk.Beta.Be` (adopted, `11.0.13-beta`; identity from `WoD.Sdk.Beta.Be.Identity.*`
-  `11.0.5-beta`, split out of the core at `10.0.82`).** `v0.2` migrated every layer onto
+- **Backend → be sdk `WoD.Sdk.Beta.Be` (adopted, `11.0.23-beta`; identity from `WoD.Sdk.Beta.Be.Identity.*`
+  `11.0.10-beta`, split out of the core at `10.0.82`).** `v0.2` migrated every layer onto
   the SDK: host floor (`AddApiDefaults`/`UseApiDefaults`), mediator + results + validation, identity
   (GitHub OAuth + cookie + allowlist/default-deny + scoped API keys), the bespoke SQL
   migrator, and `…Be.Testing` for the test harness. Products hold business logic only; new infra proves

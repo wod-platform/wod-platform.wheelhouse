@@ -95,33 +95,43 @@ async function submit(event: Event): Promise<void> {
           </ModalDescription>
         </ModalHeader>
         <ModalBody class="flex flex-col gap-4">
-          <form.Field v-if="!secretKey" name="key" is-required v-slot="field">
-            <Field label="Key" helper="e.g. DATABASE_URL or Billing:SecretKey">
-              <TextInput
-                v-model="field.value"
-                autocomplete="off"
-                @blur="field.onBlur"
-              />
-            </Field>
-          </form.Field>
-          <form.Field name="value" is-required v-slot="field">
-            <Field label="Value">
-              <PasswordInput
-                v-model="field.value"
-                autocomplete="new-password"
-                @blur="field.onBlur"
-              />
-            </Field>
-          </form.Field>
-          <form.Field name="description" v-slot="field">
-            <Field label="Description">
-              <TextInput
-                v-model="field.value"
-                autocomplete="off"
-                @blur="field.onBlur"
-              />
-            </Field>
-          </form.Field>
+          <Field
+            v-if="!secretKey"
+            label="Key"
+            helper="e.g. DATABASE_URL or Billing:SecretKey"
+            is-required
+            :field="form.field('key')"
+            v-slot="{ field }"
+          >
+            <TextInput
+              v-model="field.value"
+              autocomplete="off"
+              @blur="field.onBlur"
+            />
+          </Field>
+          <Field
+            label="Value"
+            is-required
+            :field="form.field('value')"
+            v-slot="{ field }"
+          >
+            <PasswordInput
+              v-model="field.value"
+              autocomplete="new-password"
+              @blur="field.onBlur"
+            />
+          </Field>
+          <Field
+            label="Description"
+            :field="form.field('description')"
+            v-slot="{ field }"
+          >
+            <TextInput
+              v-model="field.value"
+              autocomplete="off"
+              @blur="field.onBlur"
+            />
+          </Field>
           <Alert
             v-if="form.state.submitError"
             severity="danger"

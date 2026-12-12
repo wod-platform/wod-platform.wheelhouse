@@ -11,6 +11,8 @@ public sealed class WorkspaceEntityValidator : AbstractValidator<WorkspaceEntity
     /// <summary>Configures the rules a stored workspace holds: the ones its creation request states.</summary>
     public WorkspaceEntityValidator()
     {
+        RuleLevelCascadeMode = CascadeMode.Stop;
+
         RuleFor(x => x.Slug).MustBeNameSlug();
         RuleFor(x => x.Name).MustBeDisplayName();
         RuleFor(x => x.Description).MaximumLength(200);

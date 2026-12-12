@@ -18,7 +18,7 @@
   },
   "dependencies": {
     "@tanstack/vue-query": "^5.108.7",
-    "@wod-sdk-beta/fe": "0.0.90",
+    "@wod-sdk-beta/fe": "0.0.97",
     "lucide-vue-next": "^0.460.0",
     "vue": "^3.5.47",
     "vue-router": "^4.6.4",
