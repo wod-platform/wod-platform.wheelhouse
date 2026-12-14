@@ -26,6 +26,8 @@ class ResetDocker(MigrateDocker):
     owner, roles, aliases, psql_calls, dumps, fail_psql, fail_stop = None, (), [], [], [], None, False
 
     def execute(self, arguments, step, timeout=600):
+        if arguments == ["docker", "exec", POSTGRES_ID, "postgres", "--version"]:
+            return "postgres (PostgreSQL) 18.6\n"
         if arguments[:2] == ["docker", "ps"] and "label=com.docker.compose.service=postgres" in arguments:
             self.events.append("find postgres")
             return POSTGRES_ID + "\n"

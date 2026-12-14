@@ -116,7 +116,7 @@ for directory in "$deploy_root" "$deploy_root/config" "$deploy_root/platform" \
     [[ ! -L "$directory" ]] || { echo 'Refusing a symlinked deployment directory.' >&2; exit 1; }
     install -d -m 0700 -o "$deploy_user" -g "$deploy_group" "$directory"
 done
-# PostgreSQL 18 never starts empty beside a host's 16 data: postgres-move.py moves it first (vps.md § PostgreSQL 18).
+# Check for unmigrated PostgreSQL volumes before installing the PostgreSQL 19 template.
 python3 "$script_dir/postgres-move.py" check --root "$deploy_root" --project wheelhouse-platform || exit 1
 install -m 0600 -o "$deploy_user" -g "$deploy_group" \
     "$script_dir/platform.compose.yml" "$deploy_root/platform/compose.yml"

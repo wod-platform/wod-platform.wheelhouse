@@ -1,7 +1,7 @@
 <Project>
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
-    <BackendSdkVersion>11.0.23-beta</BackendSdkVersion>
+    <BackendSdkVersion>11.0.46-beta</BackendSdkVersion>
     <IdentitySdkVersion>11.0.10-beta</IdentitySdkVersion>
   </PropertyGroup>
 

@@ -4,8 +4,7 @@
 The control host (default): a Wheelhouse console environment's database, settings and target. A products host
 (`--server products`): its PostgreSQL password and rendered Compose file, each product's per-environment databases with
 the untrusted extensions it declares and its settings folders, a tailnet node per private site, and a read-only GHCR
-sign-in for the deploy account. A products host whose PostgreSQL 16 data waits for its move to 18 is refused first
-(postgres-move.py)."""
+sign-in for the deploy account. Existing PostgreSQL clusters move to 19 with postgres-move.py first."""
 import argparse
 import fcntl
 import ipaddress
@@ -48,28 +47,48 @@ READ_ONLY_SCOPES = {"read:packages"}
 # The kit's Compose projects: the control host's platform and a products host's.
 CONTROL_PROJECT = "wheelhouse-platform"
 PRODUCTS_PROJECT = "wheelhouse-products"
-# PostgreSQL 16 kept its cluster in the project's `postgres` volume; the kit's 18 keeps it in `postgres-pg18` and
-# refuses a 16 data directory. postgres-move.py moves one into the other and records it in platform/postgres-move/.
-PREVIOUS_VOLUME = "postgres"
+POSTGRES_MAJOR = 19
+POSTGRES_VOLUMES = {16: "postgres", 18: "postgres-pg18", POSTGRES_MAJOR: "postgres-pg19"}
 MOVE_FOLDER = "postgres-move"
-MOVE_MARKER = "moved.json"
+LEGACY_MARKER = "moved.json"
+MOVE_MARKER = "moved-pg19.json"
+LIST_VOLUMES = ["volume", "ls", "--format", "{{.Name}}"]
 
 
 class Refused(ValueError):
     """A refusal whose message names a rule, never an input value; the CLI prints it as it is."""
 
 
-def volume_present(name):
-    """Whether Docker holds a volume of exactly this name: `docker volume inspect` must print the name back, so a
-    stand-in Docker that answers every call with exit 0 and no output reads as no volume. No Docker CLI, no volume."""
+def volume_names():
+    """Read the volume inventory in one call. A failed lookup never means a fresh host."""
     try:
-        result = subprocess.run(["docker", "volume", "inspect", "--format", "{{.Name}}", name], capture_output=True,
-                                text=True, timeout=30)
-    except FileNotFoundError:
-        return False
-    except subprocess.TimeoutExpired:
-        raise Refused("Docker did not answer whether " + name + " exists") from None
-    return result.returncode == 0 and result.stdout.strip() == name
+        result = subprocess.run(["docker", *LIST_VOLUMES], capture_output=True, text=True, timeout=30, check=True)
+    except (OSError, subprocess.SubprocessError):
+        raise Refused("Docker could not list volumes. Check the daemon and permissions before retrying") from None
+    return set(result.stdout.splitlines())
+
+
+def postgres_volume(project, major):
+    return project + "_" + POSTGRES_VOLUMES[major]
+
+
+def compose_major(path, project):
+    """Recognize the kit's exact PostgreSQL image and data mount before replacing or restoring a Compose file."""
+    if path.is_symlink() or not path.is_file():
+        raise Refused("Missing or unsafe platform Compose file: " + path.name)
+    text = path.read_text()
+    if re.findall(r"^name:\s*([^\s]+)\s*$", text, re.M) != [project]:
+        raise Refused("Unexpected platform project in " + path.name)
+    blocks = re.findall(r"^  postgres:\n((?:    .*\n)+)", text, re.M)
+    if len(blocks) != 1:
+        raise Refused("Missing or ambiguous PostgreSQL service in " + path.name)
+    images = re.findall(r"^    image: (.+)$", blocks[0], re.M)
+    mounts = re.findall(r"^      - (.+:/var/lib/postgresql.*)$", blocks[0], re.M)
+    for major, volume in POSTGRES_VOLUMES.items():
+        data = "/var/lib/postgresql/data" if major == 16 else "/var/lib/postgresql"
+        if images == ["postgres:" + str(major) + "-alpine"] and mounts == [volume + ":" + data]:
+            return major
+    raise Refused("Unsupported PostgreSQL image or data mount in " + path.name)
 
 
 def move_running(root):
@@ -86,29 +105,88 @@ def move_running(root):
         return False
 
 
-def move_recorded(root):
-    """The finished move's record (platform/postgres-move/moved.json), or None when no move to 18 is recorded."""
-    path = root / "platform" / MOVE_FOLDER / MOVE_MARKER
-    if not path.is_file() or path.is_symlink():
+def move_recorded(root, marker=MOVE_MARKER):
+    """Read one generation's record without accepting a missing or corrupt file as proof of a move."""
+    directory = root / "platform" / MOVE_FOLDER
+    path = directory / marker
+    if directory.is_symlink() or path.is_symlink() or (path.exists() and not path.is_file()):
+        raise Refused("Invalid PostgreSQL move record: " + marker)
+    if not path.exists():
         return None
     try:
         value = json.loads(path.read_text())
     except (OSError, ValueError):
+        raise Refused("Unreadable PostgreSQL move record: " + marker) from None
+    if not isinstance(value, dict):
+        raise Refused("Invalid PostgreSQL move record: " + marker)
+    return value
+
+
+def recorded_source(root, project, major):
+    marker = MOVE_MARKER if major == POSTGRES_MAJOR else LEGACY_MARKER
+    record = move_recorded(root, marker)
+    if record is None:
         return None
-    return value if isinstance(value, dict) else None
+    source = record.get("from")
+    if (type(source) is not int or source not in POSTGRES_VOLUMES or source >= major or record.get("to") != major
+            or record.get("volume") != postgres_volume(project, major)
+            or record.get("kept") != postgres_volume(project, source)):
+        raise Refused("PostgreSQL move record does not match this project's volumes: " + marker)
+    return source
 
 
-def postgres_guard(root, project, present=None):
-    """Why the kit's PostgreSQL 18 must not start on this host now, or None when it may: a move runs, or 16 data waits
-    in the project's `postgres` volume with no move recorded, where 18 would start empty beside it. Every step that
-    installs or renders the platform Compose file asks this first: prepare.py --server products, bootstrap.sh,
-    retire-test.sh and migrate-control-network.sh (the last three through postgres-move.py check)."""
+def postgres_major(root, project, volumes):
+    """Resolve the active generation only when the volumes and the move history agree."""
+    known = {postgres_volume(project, major): major for major in POSTGRES_VOLUMES}
+    if any(name.startswith(project + "_postgres-pg") and name not in known for name in volumes):
+        raise Refused("An unrecognized PostgreSQL volume exists. Review the platform before proceeding")
+    majors = {known[name] for name in volumes if name in known}
+    legacy = recorded_source(root, project, 18)
+    source = recorded_source(root, project, POSTGRES_MAJOR)
+    if source:
+        if POSTGRES_MAJOR not in majors:
+            raise Refused("Recorded PostgreSQL 19 volume is missing. Restore it before refreshing the kit")
+        if source == 16 and (legacy or 18 in majors):
+            raise Refused("PostgreSQL 18 history conflicts with the recorded direct move from 16 to 19")
+        if source == 18 and 16 in majors and not legacy:
+            raise Refused("Missing PostgreSQL 16 to 18 move record. Review the retained volumes")
+        return POSTGRES_MAJOR
+    if POSTGRES_MAJOR in majors:
+        if len(majors) > 1 or legacy:
+            raise Refused("PostgreSQL 19 volume exists alongside earlier data without a completed move")
+        return POSTGRES_MAJOR
+    if legacy and 18 not in majors:
+        raise Refused("Recorded PostgreSQL 18 volume is missing. Do not use the retained 16 copy")
+    if 18 in majors:
+        if 16 in majors and not legacy:
+            raise Refused("Both 16 and 18 volumes exist without a matching move record. Review them first")
+        return 18
+    if 16 in majors:
+        return 16
+    return None
+
+
+def postgres_guard(root, project, volumes=None):
+    """Only an empty installation or an unambiguous PostgreSQL 19 host may install the new Compose file."""
     if move_running(root):
         return "A PostgreSQL move runs on this host; wait for it to finish (postgres-move.py status)"
-    previous = project + "_" + PREVIOUS_VOLUME
-    if (present or volume_present)(previous) and move_recorded(root) is None:
-        return ("PostgreSQL 16 data waits in " + previous + "; 18 would start empty beside it. Move it first: "
-                "postgres-move.py move (vps.md § PostgreSQL 18)")
+    try:
+        major = postgres_major(root, project, volume_names() if volumes is None else volumes)
+    except Refused as error:
+        return str(error)
+    if major in (16, 18):
+        return ("PostgreSQL " + str(major) + " data waits in " + postgres_volume(project, major)
+                + ". Move it first with postgres-move.py move (vps.md § PostgreSQL 19)")
+    platform = root / "platform"
+    if major is None and (platform / ".secrets" / "postgres-password").exists():
+        return "PostgreSQL is configured but its volume is missing. Restore it before refreshing the kit"
+    compose = platform / "compose.yml"
+    if compose.exists() or compose.is_symlink():
+        try:
+            if compose_major(compose, project) != POSTGRES_MAJOR:
+                return "Installed platform Compose file does not match the PostgreSQL volumes. Review it first"
+        except (Refused, OSError):
+            return "Could not verify the installed platform Compose file. Review it before proceeding"
     return None
 
 
@@ -280,13 +358,14 @@ def render_products_compose(root):
 
 
 def prepare_products_platform(root):
-    """The products host's PostgreSQL password, created once and kept on every rerun, and its rendered Compose file.
-    Refused before anything is written while 16 data waits for its move, so a kit refresh never starts 18 empty."""
+    """Create the products host's password once and render its Compose file after the PostgreSQL check."""
     dedicated_root(root)
     waiting = postgres_guard(root, PRODUCTS_PROJECT)
     if waiting:
         raise Refused(waiting)
     platform = root / "platform"
+    if compose_major(platform / "products.compose.yml", PRODUCTS_PROJECT) != POSTGRES_MAJOR:
+        raise Refused("The installed products template must use PostgreSQL 19")
     # acme/ holds the public ingress's certificates and ACME account, written by Traefik as this account.
     for directory in (root, root / "config", platform, platform / ".secrets", platform / "sites", platform / "acme"):
         private_directory(directory)

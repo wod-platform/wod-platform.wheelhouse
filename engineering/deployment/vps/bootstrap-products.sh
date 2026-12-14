@@ -16,7 +16,7 @@ platform_range=172.30.0.128/25
 platform_gateway=172.30.0.1
 tailnet_tag=tag:products
 ssh_policy=/etc/ssh/sshd_config.d/01-wheelhouse-products.conf
-kit_assets=(products.compose.yml tailscale-serve-products.json prepare.py authorize-runner.sh)
+kit_assets=(products.compose.yml tailscale-serve-products.json prepare.py postgres-move.py authorize-runner.sh)
 
 # Writes stdin to a file through a temporary copy beside it: Ubuntu 26.04's uutils install cannot replace an
 # existing file from /dev/stdin ("No such file or directory").
@@ -154,6 +154,8 @@ ensure_deploy_account() {
 # runner-key script that only the administrator may change.
 lay_out_kit() {
     local kit=$1 directory
+    # Preserve the source template alongside its rendered Compose file until the move completes.
+    python3 -B "$kit/postgres-move.py" check --root "$deploy_root" --project wheelhouse-products || return 1
     deploy_group=$(id -gn "$deploy_user")
     for directory in "$deploy_root" "$deploy_root/config" "$deploy_root/platform" "$deploy_root/platform/.secrets" \
         "$deploy_root/platform/sites" "$deploy_root/platform/acme" "$deploy_root/ingress" "$deploy_root/bootstrap" \

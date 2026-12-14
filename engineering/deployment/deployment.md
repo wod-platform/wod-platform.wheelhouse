@@ -385,8 +385,10 @@ docker compose -p wheelhouse-local -f engineering/deployment/docker-compose.yml 
 
 The image build reads the private package feeds with `WOD_PACKAGES_TOKEN` exported (keychain item `WOD_PACKAGES_TOKEN`, exported from `~/.zshrc`).
 
-This Compose file is a local acceptance stack. Its PostgreSQL 18 database and cookie keys use project-scoped volumes;
-the `migrate` one-shot runs the image's bare `migrate` before the console starts, as a rollout's migrate step does.
+This Compose file is a local acceptance stack. Its PostgreSQL 19 database and cookie keys use project-scoped volumes.
+The first run starts an empty `database-pg19` volume. If the previous local data matters, stop its writers and
+dump the old database first. Restore into the new cluster and verify the data before using the new stack.
+The `migrate` one-shot runs the image's bare `migrate` before the console starts, as a rollout's migrate step does.
 The API binds to loopback. Configure GitHub credentials through a protected `/app/appsettings.Target.json` mount for real sign-in.
 Production refuses an empty `Identity:AllowedGitHubLogins`.
 The local HTTP endpoint is not evidence of real HTTPS/OAuth readiness.
@@ -919,12 +921,10 @@ a product database and, when a `secrets-vault:local` image exists, a standalone 
 IDE run write the rig's own built-in vault key (`state/inventory/vault/root.key`) on start and seed ForeverPin's test
 secrets into it (`catalog.py`'s `LOCAL_SECRETS`). It hosts ForeverPin's `dev` and `prod` at
 once. Dev is the default; prod deploys on demand. `WHEELHOUSE_REHEARSAL=1` exposes the local
-targets, vault and imported bundles; a deployed control plane never sets it. The rig's databases run PostgreSQL 18 on
-volumes named for the major (`*-pg18`): a rig last run on 16 starts empty and keeps its 16 volumes, which
-`docker volume rm` drops once nothing there is needed. The local products host is the exception: its kit refuses
-`prepare.py` while its own Docker holds `wheelhouse-products_postgres` from a 16 run, as a real host does, until
-`postgres-move.py` moves it ([VPS › PostgreSQL 18](vps/vps.md#postgresql-18)) or the rig's `products-docker` volume is
-dropped.
+targets, vault and imported bundles. A deployed control plane never sets it. The rig's databases run PostgreSQL 19 on
+volumes named for the major (`*-pg19`). A rig last run on 16 or 18 starts empty and retains its older volumes.
+The local products host follows the same migration checks as a real host. Use
+[`postgres-move.py`](vps/vps.md#postgresql-19) for a host with an older platform cluster.
 
 ```sh
 cd engineering/deployment/rehearsal
@@ -1130,12 +1130,16 @@ only that set:
   environment stays stopped as each of its other services.
 
 Before a prod rollout pulls anything, the runner takes a restore point in `snapshots/<job-id>/`: `pg_dump --format
-custom` of each PostgreSQL database a service that `needs: [postgres]` connects to (every Npgsql `ConnectionStrings`
-value in its settings file, once per host and database), and a `tar.gz` of each named volume the release's Compose
-declares that already exists. Both run in `postgres:18-alpine` (the platform's own image once a host runs 18; its
-pg_dump also reads a host still on 16; a target's `snapshot` entry may name another `image` and `keep`, 1-50):
-pg_dump on the platform network as the runner's user, with the password in `PGPASSWORD` only, and tar as root, handing
-the archive to the runner's user. The target keeps the newest five.
+custom` of each PostgreSQL database a service that `needs: [postgres]` connects to. The runner reads
+`DatabaseSettings:ConnectionString` and `ConnectionStrings` once per host, port and database. It also takes a
+`tar.gz` of each existing named volume that the release's Compose file declares. For platform databases the runner
+reads the server major and uses the corresponding client for dump and restore, including reset and copy jobs.
+The fallback for external databases is `postgres:19-alpine`. A snapshot that mixes platform and external databases
+requires an explicit compatible `snapshot.image` on a manually configured target.
+An older `pg_dump` cannot dump a newer server and a newer client's output may fail to
+restore on an older server. Use the restore commands saved with each snapshot.
+The runner uses pg_dump on the platform network as the runner's user, with the password in `PGPASSWORD` only, and tar as root, handing
+the archive to the runner's user. The target keeps the newest five by default (`snapshot.keep` accepts 1–50).
 A failed snapshot removes what it wrote and fails the rollout before any image is pulled, so the target needs no
 reconcile. The job's `snapshot` names the folder, each file and the restore commands, and the deployment page shows
 them:
@@ -1143,9 +1147,9 @@ them:
 ```sh
 docker stop $(docker ps --quiet --filter label=com.docker.compose.project=<product>-prod)   # volumes only
 export PGPASSWORD=...   # the database user's password, from the service's settings file
-docker run --rm --network <platform> -e PGPASSWORD -v <snapshot>:/snapshot:ro postgres:18-alpine \
+docker run --rm --network <platform> -e PGPASSWORD -v <snapshot>:/snapshot:ro postgres:19-alpine \
   pg_restore --clean --if-exists --no-owner --host <host> --port 5432 --username <user> --dbname <db> /snapshot/<file>.dump
-docker run --rm -v <volume>:/volume -v <snapshot>:/snapshot:ro postgres:18-alpine \
+docker run --rm -v <volume>:/volume -v <snapshot>:/snapshot:ro postgres:19-alpine \
   sh -c 'find /volume -mindepth 1 -delete && tar -xzf /snapshot/<volume>.tar.gz -C /volume'
 ```
 
@@ -1235,9 +1239,9 @@ their sources in `engineering/deployment/files-migration.yml`; `files-dev` holds
 2. Verify the SSH fingerprint through the provider console; install the pinned known-hosts file.
 3. Install Docker/Compose and Python using the chosen OS's official instructions.
 4. Configure private administration and firewall; expose only intended ingress on 80/443.
-5. Start Traefik and PostgreSQL 18 on the private platform network; Traefik's file provider reads
-   `/srv/wheelhouse/ingress`. A host still on PostgreSQL 16 moves first: one `postgres-move.py move` per host
-   ([VPS › PostgreSQL 18](vps/vps.md#postgresql-18)), run by the owner over SSH, control host first.
+5. Start Traefik and PostgreSQL 19 on the private platform network. Traefik's file provider reads
+   `/srv/wheelhouse/ingress`. For a host still on PostgreSQL 16 or 18 the owner first runs `postgres-move.py move`
+   over SSH, control host first. See [VPS › PostgreSQL 19](vps/vps.md#postgresql-19).
 6. Create distinct least-privilege databases/users for every product/environment.
 7. Write protected runtime settings and registry credentials.
 8. Name each prod site's host on its environment under Products; the runner routes it after a verified rollout.

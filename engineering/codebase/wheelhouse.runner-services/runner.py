@@ -100,10 +100,8 @@ UNREADABLE_HINT = ("an App token cannot read a private repository's packages; pl
 # LMDB, DuckDB, Realm, WiredTiger, Berkeley DB): a volume holding one is archived with its writers paused.
 SQLITE_HEADER = "SQLite format 3"
 FILE_DATABASES = ("*.db", "*.db3", "*.sqlite", "*.sqlite3", "*.litedb", "*.mdb", "*.duckdb", "*.realm", "*.wt", "*.bdb")
-# Pre-deploy snapshots on prod: the image that runs pg_dump and tar (the platform's own PostgreSQL image, so nothing new
-# is pulled once a host runs 18; pg_dump 18 also dumps a host still on 16, never the reverse), and how many a target
-# keeps. A target's `snapshot` entry may name others.
-SNAPSHOT_IMAGE = "postgres:18-alpine"
+# A target can pin its snapshot client to its server major while the fleet upgrades.
+SNAPSHOT_IMAGE = "postgres:19-alpine"
 SNAPSHOT_KEEP = 5
 SNAPSHOT_IMAGE_PATTERN = re.compile(r"[a-z0-9][a-z0-9./_-]*(:[A-Za-z0-9._-]+)?(@sha256:[a-f0-9]{64})?")
 # A connection value pg_dump receives as one argument: never an option, never a space.
@@ -1098,8 +1096,7 @@ def snapshot_settings(target):
 
 
 def snapshot_sources(target, manifest, compose, project):
-    """What a pre-deploy snapshot covers: each PostgreSQL database a service that needs PostgreSQL connects to (from its
-    settings file's ConnectionStrings), once, and every named volume the release's Compose declares."""
+    """Find each PostgreSQL database once across DatabaseSettings and ConnectionStrings, plus named volumes."""
     needs = manifest.get("needs", {}) if isinstance(manifest.get("needs"), dict) else {}
     databases, seen = [], set()
     for service in sorted(manifest.get("images", {})):
@@ -1108,8 +1105,10 @@ def snapshot_sources(target, manifest, compose, project):
         if not isinstance(wanted, list) or "postgres" not in wanted or path is None or not path.is_file():
             continue
         settings = read_json(path)
-        strings = settings.get("ConnectionStrings") if isinstance(settings, dict) else None
-        for value in (strings.values() if isinstance(strings, dict) else ()):
+        primary = configuration_value(settings, "DatabaseSettings:ConnectionString")
+        strings = configuration_value(settings, "ConnectionStrings")
+        aliases = strings.values() if isinstance(strings, dict) else ()
+        for value in (primary, *aliases):
             connection = connection_of(value)
             if connection is None:
                 continue
@@ -1129,7 +1128,24 @@ def snapshot_sources(target, manifest, compose, project):
     return databases, volumes
 
 
-def take_snapshot(base, job_id, target, manifest, compose, project, docker, sources=None):
+def snapshot_client_image(docker, target, databases, image, container=None):
+    """Use the platform's own client major so that a dump can be restored on the same host."""
+    if not databases or (target.get("snapshot") or {}).get("image"):
+        return image
+    if container is None:
+        if not target.get("variables", {}).get("PLATFORM_NETWORK"):
+            return image
+        container = platform_postgres(docker, target, databases, snapshot=True)
+        if container is None:
+            return image
+    version = docker.execute(["docker", "exec", container, "postgres", "--version"],
+                             "Read PostgreSQL version", timeout=30)
+    match = re.match(r"postgres \(PostgreSQL\) (16|17|18|19)\b", version.strip())
+    require(match, "Cannot determine a supported PostgreSQL major for the platform snapshot")
+    return "postgres:" + match.group(1) + "-alpine"
+
+
+def take_snapshot(base, job_id, target, manifest, compose, project, docker, sources=None, container=None):
     """Dumps each database and tars each existing named volume into <base>/snapshots/<job>/ before anything changes,
     beside a snapshot.json naming them and how to restore them; keeps the newest snapshots. `sources` names the
     databases and volumes when the caller knows them (a reset: its database alone), else the release's
@@ -1137,6 +1153,7 @@ def take_snapshot(base, job_id, target, manifest, compose, project, docker, sour
     snapshot and fails the rollout."""
     image, keep = snapshot_settings(target)
     databases, volumes = sources if sources is not None else snapshot_sources(target, manifest, compose, project)
+    image = snapshot_client_image(docker, target, databases, image, container)
     present = []
     for volume in volumes:
         try:
@@ -1154,8 +1171,13 @@ def take_snapshot(base, job_id, target, manifest, compose, project, docker, sour
     taken = {"path": str(folder), "createdAt": now(), "image": image, "project": project, "network": network,
              "databases": [], "volumes": [], "restore": []}
     try:
+        used_files = set()
         for database in databases:
-            file = re.sub(r"[^A-Za-z0-9_.-]", "_", database["host"] + "-" + database["database"]) + ".dump"
+            port = "" if database["port"] == 5432 else "-" + str(database["port"])
+            stem = re.sub(r"[^A-Za-z0-9_.-]", "_", database["host"] + port + "-" + database["database"])
+            file = stem + ".dump"
+            require(file not in used_files, "Two databases resolve to the same snapshot file")
+            used_files.add(file)
             docker.run(["docker", "run", "--rm", "--user", owner, *on_network, "-e", "PGPASSWORD",
                         "-v", str(folder) + ":/snapshot", image, "pg_dump", "--host", database["host"],
                         "--port", str(database["port"]), *(["--username", database["username"]] if database["username"] else []),
@@ -3599,10 +3621,11 @@ def reset_databases(target, manifest, bundle):
     return databases
 
 
-def platform_postgres(docker, target, databases):
+def platform_postgres(docker, target, databases, *, snapshot=False):
     """The platform PostgreSQL's container on the target's network (the kit's `postgres` service in a `wheelhouse-*`
     project), checked to be the very host every database's connection names: one of its aliases or its address there.
-    A reset acts through it as the superuser, so a database anywhere else is refused."""
+    A reset acts through it as the superuser, so a database anywhere else is refused. A snapshot of exclusively
+    external databases may use the fallback client. Never silently apply that fallback to a mixed snapshot."""
     network = target.get("variables", {}).get("PLATFORM_NETWORK")
     require(network, "The target names no platform network, so its PostgreSQL cannot be found")
     try:
@@ -3611,17 +3634,24 @@ def platform_postgres(docker, target, databases):
                              timeout=30).split()
         details = json.loads(docker.execute(["docker", "inspect", *ids[:10]], "docker inspect", timeout=30)) if ids else []
     except ValueError:
-        details = []
+        raise Rejected("Cannot identify the platform PostgreSQL container") from None
     for item in details if isinstance(details, list) else []:
         labels = (item.get("Config") or {}).get("Labels") or {}
         if not str(labels.get("com.docker.compose.project", "")).startswith("wheelhouse-"):
             continue
         endpoint = ((item.get("NetworkSettings") or {}).get("Networks") or {}).get(network) or {}
         names = set(endpoint.get("Aliases") or []) | set(endpoint.get("DNSNames") or []) | {endpoint.get("IPAddress")}
+        if snapshot:
+            matches = [database["host"] in names and database["port"] == 5432 for database in databases]
+            if not any(matches):
+                continue
+            require(all(matches), "A snapshot with platform and external databases requires an explicit client image")
         for database in databases:
             require(database["host"] in names, database["database"] + " is on " + database["host"] + ", not the "
                     "platform PostgreSQL; a reset drops only what the platform holds")
         return item.get("Id") or ids[0]
+    if snapshot and all(database["host"] != "wheelhouse-postgres" for database in databases):
+        return None
     raise Rejected("No platform PostgreSQL runs on " + network + "; start the host's platform first")
 
 
@@ -4159,7 +4189,7 @@ def reset(base, target, manifest, bundle, project, docker, steps, record, job_id
     record["reset"] = {"databases": [database["database"] for database in databases]}
     with steps.run("Snapshot the database") as step:
         taken = take_snapshot(base, job_id, target, manifest, read_json(Path(bundle) / "compose.json"), project, docker,
-                              sources=(databases, []))
+                              sources=(databases, []), container=container)
         record["snapshot"] = taken
         step["detail"] = plural(len(taken["databases"]), "database") + " in " + taken["path"]
     with steps.run("Stop the environment") as step:
@@ -4343,14 +4373,14 @@ def copy(base, target, source, manifest, bundle, project, docker, steps, record,
                           + plural(sum(rows.values()), "row"))
     with steps.run("Snapshot the database") as step:
         taken = take_snapshot(base, job_id, target, manifest, read_json(Path(bundle) / "compose.json"), project, docker,
-                              sources=([database], []))
+                              sources=([database], []), container=container)
         record["snapshot"] = taken
         step["detail"] = plural(len(taken["databases"]), "database") + " in " + taken["path"]
     with steps.run("Stop the environment") as step:
         progress["stopped"] = True
         docker.stop(bundle, [])
         step["detail"] = plural(len(names), "service") + " stopped until the next deploy"
-    image, folder = snapshot_settings(target)[0], Path(taken["path"])
+    image, folder = taken["image"], Path(taken["path"])
     with steps.run("Dump " + origin["database"]) as step:
         file = copy_dump(docker, target, folder, origin, image)
         record["copy"]["dump"] = str(folder / file)

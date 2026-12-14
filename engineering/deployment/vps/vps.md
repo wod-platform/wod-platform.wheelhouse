@@ -20,15 +20,15 @@ A second VPS that runs products only is wired by [§ Products host](#products-ho
 | [Canary generator](prepare_canary.py) | VPS, deployment account | The canary's dev and prod databases and settings files |
 | [Runner authorization](authorize-runner.sh) | VPS, administrator | A console's own runner SSH identity for this host; with `--remote` and `--accept`, prod's identity for a products host |
 | [Identity template](identity.example.json) | Copy to a private VPS file | Real OAuth credentials and owner allowlist, supplied by the operator |
-| [Platform Compose](platform.compose.yml) | VPS | PostgreSQL 18, private Traefik ingress and the canary's tailnet nodes |
-| [Products Compose](products.compose.yml) | Products VPS | PostgreSQL 18, Traefik (a private entry point, and public 80 and 443 with HTTP-01 certificates) and the site nodes `prepare.py` renders in |
+| [Platform Compose](platform.compose.yml) | VPS | PostgreSQL 19, private Traefik ingress and the canary's tailnet nodes |
+| [Products Compose](products.compose.yml) | Products VPS | PostgreSQL 19, Traefik (a private entry point, and public 80 and 443 with HTTP-01 certificates) and the site nodes `prepare.py` renders in |
 | [Site Serve config](tailscale-serve-products.json) | Products VPS, each site node | Tailnet HTTPS `:443` to Traefik's private entry point |
 | [Network and access](network.md) | Reference | Paths in, tailnet policy and tags, Docker networks, verification |
 | [Console allowlist](control-only.yml) | VPS ingress folder | Traefik middleware: the console entry points accept only the host itself |
 | [Tailnet policy](tailnet-policy.hujson) | Tailscale admin console | Owner devices reach consoles, SSH, canary and product sites; the control host reaches a products host's SSH only |
 | [Network migration](migrate-control-network.sh) | VPS, administrator, once | Moves an existing host onto the `control` and `platform` split |
 | [Break-glass self-deploy](self-deploy.py) | Control host, deployment account | Status, deploy and rollback of both consoles when none answers, with the release image's own runner |
-| [PostgreSQL move](postgres-move.py) | Either host, deployment account, once | A host's PostgreSQL 16 data moved to 18 by dump and restore; `check` is the kit scripts' guard ([§ PostgreSQL 18](#postgresql-18)) |
+| [PostgreSQL move](postgres-move.py) | Either host, deployment account, once | Dump and restore from PostgreSQL 16 or 18 to [PostgreSQL 19](#postgresql-19) |
 | [Host hardening](harden-control.sh) | Control host, administrator, after the self-deploy trial | Firewall, keys-only SSH, unattended security updates; then tailnet-only SSH and pinned runner keys |
 
 The control-host scripts do not accept SSH host keys, enroll Tailscale, fetch operator credentials or start Wheelhouse;
@@ -449,8 +449,8 @@ sudo -u wheelhouse-deploy docker compose --env-file /srv/wheelhouse/platform/hos
 ```
 
 Rerunning `prepare.py --server products` keeps the PostgreSQL password and renders `compose.yml` again, after a kit
-update too: run it after every `bootstrap-products.sh` rerun. A host whose PostgreSQL 16 data waits for its move is
-refused until [§ PostgreSQL 18](#postgresql-18) has run.
+update too. Run it after every `bootstrap-products.sh` rerun. Existing PostgreSQL 16 or 18 hosts first need the
+[move to PostgreSQL 19](#postgresql-19).
 
 ### 5. Products and their sites (owner runs the script)
 
@@ -598,81 +598,105 @@ sudo bash repair-networks.sh           # recreates each network that lacks the r
 - `rehearse.py networks` proves both: dynamic containers first, Traefik still at `.2`; and a repair that keeps a fixed
   address and moves a dynamic one into the range.
 
-## PostgreSQL 18
+## PostgreSQL 19
 
-The kit runs PostgreSQL 18 (`postgres:18-alpine`) on its own volume, `postgres-pg18`, mounted at `/var/lib/postgresql`
-([postgres convention § Version](../../../../../../conventions/development/backend/dotnet/core/mla/domains/persistence/database/postgres/postgres.md#version)).
-A host made before it keeps its 16 cluster in `wheelhouse-platform_postgres` (control) or `wheelhouse-products_postgres`
-(products). 18 refuses that data directory and would start empty on the new volume beside it, so every kit step that
-installs or renders the platform Compose file refuses while 16 data waits with no move recorded: `bootstrap.sh`,
-`retire-test.sh` and `migrate-control-network.sh` through `postgres-move.py check`, and `prepare.py --server products`,
-so Refresh kit and a placement stop at their platform step naming this section.
+The kit runs `postgres:19-alpine` with `postgres-pg19` mounted at `/var/lib/postgresql`. The image keeps the
+cluster in `19/docker`. See the [Postgres version convention](../../../../../../conventions/development/backend/dotnet/core/mla/domains/persistence/database/postgres/postgres.md#version).
+The control project is `wheelhouse-platform` and the products project is `wheelhouse-products`.
 
-[`postgres-move.py`](postgres-move.py) moves the data, as the deploy account. Each step lands in
-`platform/postgres-move/jobs/<job>.json` as it runs:
+| Installed cluster | Volume | Move to 19 |
+|---|---|---|
+| 16 | `<project>_postgres` | Use 16 directly |
+| 18 | `<project>_postgres-pg18` | Use 18 directly |
+| 18 after a 16 upgrade | Both earlier volumes | Use 18 only, with the matching `platform/postgres-move/moved.json` |
+| 19 after a move | `<project>_postgres-pg19` and retained sources | Keep `platform/postgres-move/moved-pg19.json` |
+
+The bootstrap scripts, control network migration, test retirement and products preparation check the volumes
+before replacing the platform configuration. Refresh kit and placement stop when the host needs a move.
+An unavailable Docker daemon, a missing recorded volume or conflicting history requires investigation.
+Never create an empty destination manually or change an image tag on an existing cluster.
+
+### Rehearsal
+
+1. Run the simulated host tests from `engineering/deployment/vps`. They check the guard, moves and failed restores.
+
+```sh
+python3 -B -m unittest test_postgres_move test_prepare.ProductsPrepareTests test_products_kit.ComposeTests
+```
+
+2. Before a live move, repeat the procedure below on a disposable host with its own Docker daemon.
+   Use the source kit and synthetic data or an isolated restore of a verified backup. Keep live workloads
+   and external integrations disconnected. Include each installed extension, partitioned tables and role logins.
+3. Verify that `check` refuses before the move and succeeds afterward. Compare database names, roles,
+   exact row counts, extension versions and representative queries with the source. Test login over TCP and
+   take and restore a new snapshot on an isolated PostgreSQL 19 database.
+4. Rehearse recovery with the original volume and Compose backup before approving a live maintenance window.
+   A passing simulated test does not verify a particular cluster or extension.
+
+### Move
+
+First deploy a Wheelhouse runner that supports PostgreSQL 19 snapshots. An older `pg_dump` cannot dump a newer
+server. Verify a separate recoverable backup. Pause rollouts, scheduled tasks and any external writers until
+verification finishes. The control host move stops both consoles, so run it from SSH.
+
+[`postgres-move.py`](postgres-move.py) runs as the deploy account. Each step updates
+`platform/postgres-move/jobs/<job>.json`.
 
 | Step | What happens |
 |---|---|
-| Check the host | 16 runs, no move ran, no rollout or control holds a target's lock (all held to the end), room for twice the data; `postgres:18-alpine` pulled |
-| Stop the workloads | Every running container on `control` and `platform` outside the platform's own project: consoles, canary, products |
-| Dump PostgreSQL 16 | `pg_dumpall` with 18's client into `platform/postgres-move/runs/<job>/`; each database's every table counted |
-| Restore into PostgreSQL 18 | A temporary 18 on the new volume; databases, roles and every table's row count must match 16's |
-| Switch the platform to 18 | 16's Compose files kept as `*.pg16.yml`, `moved.json` written, the kit's file installed (products: rendered with its site nodes); PostgreSQL recreated on 18 at the same addresses and aliases |
-| Start the workloads | What it stopped, each until running and healthy |
+| Check the host | Verify the source image, running version, mount and Compose files. Lock the existing targets, pull 19 and check for twice the source size plus 512 MiB of free space |
+| Stop the workloads | Stop running containers on `control` and `platform` outside the platform project |
+| Dump the source | Run 19's `pg_dumpall` into `platform/postgres-move/runs/<job>/` and count each table's rows |
+| Restore into PostgreSQL 19 | Restore on a separate volume in an isolated container. Compare database names, roles and row counts |
+| Switch the platform to 19 | Save the source Compose files with `.pg16.yml` or `.pg18.yml` suffixes. Install the kit, retaining site nodes. Verify the active cluster before recording the move |
+| Start the workloads | Start only the workloads the move stopped. Check warnings for any still unhealthy |
 
-- Every database, role, password and row moves, Wheelhouse's own `wheelhouse_prod` and `wheelhouse_dev` included;
-  nothing prints a password or a row.
-- The control host's move stops both consoles for a few minutes: run it from an SSH session, never from a console.
-- A failure before the workloads start again removes the new volume, puts 16 back and starts what it stopped; the job
-  names the step, and the dump stays in `runs/<job>/` for review. The 16 volume is never removed.
-- Promote prod to `v0.9.0` or later before a move. An older console's runner snapshots with `pg_dump` 16, which refuses
-  an 18 server, so its prod rollouts fail at "Snapshot data" (2026-10-30, prod on `v0.7.8`). `self-deploy.py deploy`
-  recovers: it runs the release's own runner, whose snapshot image is 18's.
-- Rehearsed 2026-10-29 on a local Docker-in-Docker control host: 16 with four databases, a partitioned table, a
-  materialized view and an extension moved to 18.6; every row, and each role's password over TCP, held.
+Move the control host first, then the products host.
 
-The owner's run, control host first, then the products host; one command per step:
-
-1. Copy the kit to the host, from the repository:
+1. Copy the kit from the repository.
 
 ```sh
 scp -r engineering/deployment/vps <admin>@<host>:wheelhouse-kit
 ```
 
-2. Lay it out for the deploy account (a products host's Refresh kit leaves the same folder):
+2. Lay it out for the deploy account. A products host's Refresh kit leaves the same folder.
 
 ```sh
 sudo sh -c 'install -d -m 0700 -o wheelhouse-deploy -g wheelhouse-deploy /srv/wheelhouse/bootstrap/kit && cp -r wheelhouse-kit/. /srv/wheelhouse/bootstrap/kit/ && chown -R wheelhouse-deploy:wheelhouse-deploy /srv/wheelhouse/bootstrap/kit'
 ```
 
-3. Read where it stands; `needs-move; PostgreSQL 16` is expected:
+3. Check for `needs-move` and the expected source major, 16 or 18. Review any `blocked` state first.
 
 ```sh
 sudo -u wheelhouse-deploy python3 /srv/wheelhouse/bootstrap/kit/postgres-move.py status
 ```
 
-4. Move, following each step; it asks for the platform's project typed (`wheelhouse-platform` or
-   `wheelhouse-products`):
+4. Follow the move. Confirm the project by typing `wheelhouse-platform` or `wheelhouse-products`.
 
 ```sh
-sudo -u wheelhouse-deploy python3 /srv/wheelhouse/bootstrap/kit/postgres-move.py move --reason "PostgreSQL 18" --wait
+sudo -u wheelhouse-deploy python3 /srv/wheelhouse/bootstrap/kit/postgres-move.py move --reason "PostgreSQL 19" --wait
 ```
 
-5. Read it again; `moved; PostgreSQL 18` is expected:
+5. Verify `moved` and PostgreSQL 19. If SSH disconnects, the worker continues independently.
 
 ```sh
 sudo -u wheelhouse-deploy python3 /srv/wheelhouse/bootstrap/kit/postgres-move.py status
 ```
 
-6. Verify. Control host: both consoles sign in, and `self-deploy.py status` reads both ready. Products host: Wheelhouse
-   prod's **Servers › the server › Kit › Refresh kit** succeeds, and each product's check passes.
+6. Check sign-in to both consoles and confirm `self-deploy.py status` reports both ready. On a products host,
+   verify **Servers › the server › Kit › Refresh kit** and each product's checks. Repeat the rehearsal's data checks.
 
-- A session cut short leaves the move running: it is its own process; `status` reads it.
-- Undo, which loses what was written to 18 since: as the deploy account in `/srv/wheelhouse/platform`, copy
-  `compose.pg16.yml` back over `compose.yml` (a products host also `products.compose.pg16.yml` over
-  `products.compose.yml`), remove `postgres-move/moved.json`, then `docker compose --env-file host.env -f compose.yml up
-  -d --wait postgres`.
-- `wheelhouse-*_postgres` stays until the owner removes it, once both hosts have run on 18 for a while.
+### Recovery
+
+- Before workload restart, failure triggers recovery on the original cluster. A failed source restart leaves the
+  workloads stopped and retains the destination. Review the job and the private dump in `runs/<job>/`.
+- After workload restart begins, 19 may hold new writes. Stop writers and account for those writes before
+  considering a rollback. Preserve both volumes and an independent copy of the move records.
+- For an approved rollback, verify the source volume in the 19 record's `kept` field. Restore the matching
+  `compose.pg16.yml` or `compose.pg18.yml` as `compose.yml` under `/srv/wheelhouse/platform`. On products hosts
+  restore the corresponding `products.compose.pg16.yml` or `products.compose.pg18.yml` as `products.compose.yml`.
+  Start PostgreSQL alone and verify the source database before restarting workloads. Archive the 19 move record.
+  Retain `moved.json` and all earlier backups. Resolve the retained 19 volume explicitly before another move.
 
 ## Break-glass self-deploy
 

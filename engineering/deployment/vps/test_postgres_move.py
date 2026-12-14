@@ -1,6 +1,6 @@
 """postgres-move.py on a stand-in host: Docker is a model of volumes holding clusters, containers and the platform's
 Compose, so every step, refusal and recovery runs without a daemon. The kit scripts' guard runs against a stand-in
-`docker` binary that answers `volume inspect` with exit 0, as the runner's fakes do. Never contacts Docker or a host."""
+`docker` binary that lists the host's volumes. Never contacts Docker or a host."""
 import fcntl
 import importlib.util
 import io
@@ -23,12 +23,13 @@ spec.loader.exec_module(move)
 PASSWORD = "pw-never-printed-0123456789abcdef"
 
 
-def sixteen(template):
-    """A kit Compose template as the host ran it before 18: PostgreSQL 16 on the `postgres` volume."""
+def previous_template(template, major):
     text = (KIT / template).read_text()
-    text = text.replace("image: postgres:18-alpine", "image: postgres:16-alpine")
-    text = text.replace("- postgres-pg18:/var/lib/postgresql\n", "- postgres:/var/lib/postgresql/data\n")
-    return text.replace("\n  postgres-pg18:\n", "\n  postgres:\n")
+    if major == 18:
+        return text.replace("postgres:19-alpine", "postgres:18-alpine").replace("postgres-pg19", "postgres-pg18")
+    text = text.replace("image: postgres:19-alpine", "image: postgres:16-alpine")
+    text = text.replace("- postgres-pg19:/var/lib/postgresql\n", "- postgres:/var/lib/postgresql/data\n")
+    return text.replace("\n  postgres-pg19:\n", "\n  postgres:\n")
 
 
 class Result:
@@ -39,7 +40,7 @@ class Result:
 class Host:
     """Docker on a Wheelhouse host. Volumes hold clusters ({databases, roles, tables}); containers carry a project,
     service, image, state, volume and networks. `fail` names what goes wrong: `restore-differs` loses a row in the
-    restore, `restore-error` stops psql, `up-18` keeps 18 from coming up, `dump` fails pg_dumpall."""
+    restore, `restore-error` stops psql, `up-19` keeps 19 from coming up, `dump` fails pg_dumpall."""
 
     def __init__(self, root, project, networks):
         self.root, self.project, self.calls, self.environments, self.fail = Path(root), project, [], [], set()
@@ -48,6 +49,7 @@ class Host:
                         "tables": {"wheelhouse_prod/public.products": 7, "wheelhouse_prod/public.audit_entries": 120,
                                    "wheelhouse_dev/public.products": 3, "wheelhousecanary_dev/public.pings": 40}}
         self.volumes = {project + "_postgres": json.loads(json.dumps(self.cluster)), project + "_canary": None}
+        self.owners = {}
         self.containers, self.serial = {}, 0
         self.add(project, "postgres", "postgres:16-alpine", networks, volume=project + "_postgres")
         self.add(project, "ingress", "traefik:v3.5", networks)
@@ -86,10 +88,17 @@ class Host:
 
     def answer(self, arguments, stdin, environment):
         verb = arguments[0]
+        if arguments[:2] == ["volume", "ls"]:
+            return 0, "\n".join(self.volumes) + "\n"
         if arguments[:2] == ["volume", "inspect"]:
             name = arguments[-1]
-            return (0, name + "\n") if name in self.volumes else (1, "")
+            return (0, self.owners.get(name, "") + "\n") if name in self.volumes else (1, "")
         if arguments[:2] == ["volume", "create"]:
+            if "raced" in self.fail:
+                self.volumes[arguments[-1]] = {"foreign": True}
+            if arguments[-1] in self.volumes:
+                return 0, arguments[-1] + "\n"
+            self.owners[arguments[-1]] = arguments[-2].split("=", 1)[1]
             self.volumes[arguments[-1]] = None
             return 0, arguments[-1] + "\n"
         if arguments[:2] == ["volume", "rm"]:
@@ -115,7 +124,9 @@ class Host:
                 return 1, ""
             template = arguments[2]
             if template.startswith("{{.Config.Image}}"):
-                return 0, container["image"] + "|" + container["state"] + "\n"
+                mount = "/var/lib/postgresql/data" if self.major(container["image"]) == 16 else "/var/lib/postgresql"
+                mounts = [{"Name": container["volume"], "Destination": mount}]
+                return 0, container["image"] + "|" + container["state"] + "|" + json.dumps(mounts) + "\n"
             if template.startswith("{{.Name}}"):
                 return 0, "/" + container["name"] + "|" + container["project"] + "\n"
             return 0, container["state"] + "|" + (container["health"] or "") + "\n"
@@ -148,6 +159,7 @@ class Host:
             return 0, "2048\t/data\n"
         if "pg_dumpall" in arguments:
             assert environment.get("PGPASSWORD") == PASSWORD and "PGPASSWORD" in arguments
+            assert "postgres:19-alpine" in arguments
             if "dump" in self.fail:
                 return 1, ""
             source = self.containers[arguments[arguments.index("--network") + 1].split(":", 1)[1]]
@@ -176,6 +188,8 @@ class Host:
         if stdin.startswith(move.ROLE_NAMES):
             return 0, "\n".join(cluster["roles"]) + "\n"
         if stdin.startswith("SHOW server_version_num"):
+            if "wrong-version" in self.fail:
+                return 0, "170001\n"
             return 0, str(self.major(container["image"]) * 10000 + 4) + "\n"
         if stdin == move.COUNTS:
             return 0, "".join(name.split("/", 1)[1] + "|" + str(rows) + "\n" for name, rows in
@@ -189,17 +203,17 @@ class Host:
             return 0, ""
         assert action == ["up", "--detach", "--wait", "postgres"], action
         text = path.read_text()
-        eighteen = "image: postgres:18-alpine" in text
-        if eighteen and "up-18" in self.fail:
+        image = re.search(r"image: (postgres:\d+-alpine)", text).group(1)
+        major = self.major(image)
+        if "up-" + str(major) in self.fail:
             return 1, ""
         old = self.postgres()
         identifier = self.named(old["name"])
-        volume = self.project + ("_postgres-pg18" if eighteen else "_postgres")
+        volume = self.project + ("_postgres-pg" + str(major) if major >= 18 else "_postgres")
         if self.volumes.get(volume, "missing") == "missing":
             self.volumes[volume] = {"databases": ["postgres"], "roles": ["postgres"], "tables": {}}
         del self.containers[identifier]
-        self.add(self.project, "postgres", "postgres:18-alpine" if eighteen else "postgres:16-alpine", old["networks"],
-                 volume=volume)
+        self.add(self.project, "postgres", image, old["networks"], volume=volume)
         return 0, ""
 
     # ---- Docker.stream: the restore ----
@@ -235,7 +249,7 @@ class MoveTests(unittest.TestCase):
         self.before = (self.platform / "compose.yml").read_text()
 
     def lay_out(self):
-        (self.platform / "compose.yml").write_text(sixteen(self.template))
+        (self.platform / "compose.yml").write_text(previous_template(self.template, 16))
         for target in ("wheelhouse-prod", "wheelhouse-dev", "wheelhousecanary-dev"):
             (self.root / target).mkdir()
             (self.root / target / "lock").touch()
@@ -251,7 +265,7 @@ class MoveTests(unittest.TestCase):
                 "stopped": self.host.add("wheelhousecanary-prod", "canary", "ghcr.io/wod-platform/canary@sha256:3",
                                          ["platform"], state="exited")}
 
-    def moved(self, reason="PostgreSQL 18 everywhere"):
+    def moved(self, reason="PostgreSQL 19"):
         job = move.new_job(self.root, "postgres-move:admin", reason)
         with mock.patch.object(move.time, "sleep", lambda seconds: None):
             return move.run_job(self.root, job["id"], docker=self.host, kit=KIT)
@@ -262,17 +276,17 @@ class MoveTests(unittest.TestCase):
     def steps(self, job):
         return {step["key"]: step["status"] for step in job["steps"]}
 
-    def test_the_move_keeps_every_row_switches_to_18_and_starts_what_it_stopped(self):
+    def test_the_move_keeps_every_row_switches_to_19_and_starts_what_it_stopped(self):
         self.assertIn("PostgreSQL 16 data waits in " + self.project + "_postgres",
                       move.guard(self.root, docker=self.host))
         job = self.moved()
         self.assertEqual("succeeded", job["status"], job.get("reason"))
         self.assertEqual({key: "succeeded" for key, _ in move.STEPS}, self.steps(job))
         postgres = self.host.postgres()
-        self.assertEqual(("postgres:18-alpine", self.project + "_postgres-pg18", "running"),
+        self.assertEqual(("postgres:19-alpine", self.project + "_postgres-pg19", "running"),
                          (postgres["image"], postgres["volume"], postgres["state"]))
         # Every database, role and row moved; 16's volume is kept exactly as it was.
-        self.assertEqual(self.host.cluster, self.host.volumes[self.project + "_postgres-pg18"])
+        self.assertEqual(self.host.cluster, self.host.volumes[self.project + "_postgres-pg19"])
         self.assertEqual(self.host.cluster, self.host.volumes[self.project + "_postgres"])
         self.assertEqual(4, job["facts"]["tables"])
         self.assertEqual(170, job["facts"]["rows"])
@@ -282,10 +296,9 @@ class MoveTests(unittest.TestCase):
                          sorted(stops[0][3:]))
         self.assertEqual(["running"] * 3 + ["exited"], [self.state(key) for key in ("prod", "dev", "canary", "stopped")])
         self.assertIn("3 workloads stopped: ", job["steps"][1]["detail"])
-        # The kit's 18 Compose file runs now; 16's is kept beside it, and the move is recorded for the guard.
         self.assert_switched()
-        marker = json.loads((self.platform / "postgres-move" / "moved.json").read_text())
-        self.assertEqual((16, 18, self.project + "_postgres-pg18", self.project + "_postgres", job["id"]),
+        marker = json.loads((self.platform / "postgres-move" / "moved-pg19.json").read_text())
+        self.assertEqual((16, 19, self.project + "_postgres-pg19", self.project + "_postgres", job["id"]),
                          (marker["from"], marker["to"], marker["volume"], marker["kept"], marker["job"]))
         self.assertIsNone(move.guard(self.root, docker=self.host))
         self.assertEqual("moved", move.status(self.root, docker=self.host)["state"])
@@ -299,33 +312,160 @@ class MoveTests(unittest.TestCase):
         self.assertEqual((KIT / self.template).read_text(), (self.platform / "compose.yml").read_text())
         self.assertEqual(self.before, (self.platform / "compose.pg16.yml").read_text())
 
+    def on_eighteen(self, retained=False):
+        source = self.project + "_postgres-pg18"
+        origin = self.project + "_postgres"
+        self.host.volumes[source] = json.loads(json.dumps(self.host.cluster))
+        self.host.volumes[source]["tables"]["wheelhouse_dev/public.products"] = 87
+        self.host.postgres().update(image="postgres:18-alpine", volume=source)
+        text = previous_template(self.template, 18)
+        if self.role == "products":
+            (self.platform / "products.compose.yml").write_text(text)
+            move.prepare.render_products_compose(self.root)
+        else:
+            (self.platform / "compose.yml").write_text(text)
+        if not retained:
+            del self.host.volumes[origin]
+            return
+        (self.platform / "compose.pg16.yml").write_text(self.before)
+        if self.role == "products":
+            (self.platform / "products.compose.pg16.yml").write_text(previous_template(self.template, 16))
+        folder = self.platform / "postgres-move"
+        folder.mkdir()
+        (folder / "moved.json").write_text(json.dumps({"from": 16, "to": 18, "volume": source, "kept": origin,
+                                                       "image": "postgres:18-alpine", "job": "previous-move"}))
+
+    def test_a_native_eighteen_host_moves_directly_to_19(self):
+        self.on_eighteen()
+        self.assertIn("PostgreSQL 18 data waits in", move.guard(self.root, docker=self.host))
+        self.assertEqual("needs-move", move.status(self.root, self.host)["state"])
+        job = self.moved()
+        self.assertEqual("succeeded", job["status"], job["reason"])
+        self.assertEqual((18, 19), (job["from"], job["to"]))
+        self.assertEqual(self.host.volumes[self.project + "_postgres-pg18"],
+                         self.host.volumes[self.project + "_postgres-pg19"])
+        self.assertNotIn(self.project + "_postgres", self.host.volumes)
+        self.assertIsNone(move.guard(self.root, docker=self.host))
+        self.host.postgres()["state"] = "exited"
+        self.assertEqual("blocked", move.status(self.root, self.host)["state"])
+
+    def test_a_missing_18_volume_never_falls_back_to_its_retained_16_copy(self):
+        self.on_eighteen(retained=True)
+        del self.host.volumes[self.project + "_postgres-pg18"]
+        self.assertIn("Recorded PostgreSQL 18 volume is missing", move.guard(self.root, docker=self.host))
+        self.assertEqual("blocked", move.status(self.root, self.host)["state"])
+        self.assertEqual("failed", self.steps(self.moved())["check"])
+        self.assertFalse(any(call[0] in ("stop", "pull") for call in self.host.calls))
+
+    def test_16_to_18_to_19_copies_the_current_cluster_and_keeps_both_rollback_points(self):
+        self.on_eighteen(retained=True)
+        folder = self.platform / "postgres-move"
+        legacy = (folder / "moved.json").read_bytes()
+        active = (self.platform / "compose.yml").read_text()
+        self.assertIn("PostgreSQL 18 data waits in", move.guard(self.root, docker=self.host))
+        self.assertEqual("needs-move", move.status(self.root, self.host)["state"])
+        job = self.moved()
+        self.assertEqual("succeeded", job["status"], job["reason"])
+        self.assertEqual((18, 19), (job["from"], job["to"]))
+        self.assertEqual(self.before, (self.platform / "compose.pg16.yml").read_text())
+        self.assertEqual(active, (self.platform / "compose.pg18.yml").read_text())
+        self.assertEqual(legacy, (folder / "moved.json").read_bytes())
+        self.assertEqual(self.project + "_postgres-pg18", move.marker_of(self.root)["kept"])
+        self.assertEqual(self.host.cluster, self.host.volumes[self.project + "_postgres"])
+        new = self.host.volumes[self.project + "_postgres-pg19"]
+        self.assertEqual(87, new["tables"]["wheelhouse_dev/public.products"])
+        self.assertEqual(self.host.volumes[self.project + "_postgres-pg18"], new)
+        if self.role == "products":
+            for major in (16, 18):
+                self.assertEqual(previous_template(self.template, major),
+                                 (self.platform / ("products.compose.pg" + str(major) + ".yml")).read_text())
+            self.assertIn("  ocharo-desk-dev:\n", (self.platform / "compose.yml").read_text())
+        self.assertIsNone(move.guard(self.root, docker=self.host))
+        self.assertEqual("moved", move.status(self.root, self.host)["state"])
+
+    def test_a_failed_switch_restores_18_and_preserves_the_16_move_record(self):
+        self.on_eighteen(retained=True)
+        marker = self.platform / "postgres-move" / "moved.json"
+        legacy, active = marker.read_bytes(), (self.platform / "compose.yml").read_bytes()
+        self.host.fail.add("up-19")
+        job = self.moved()
+        self.assertIn("Recovered on PostgreSQL 18", job["reason"])
+        self.assertEqual(legacy, marker.read_bytes())
+        self.assertEqual(active, (self.platform / "compose.yml").read_bytes())
+        self.assertEqual(self.project + "_postgres-pg18", self.host.postgres()["volume"])
+        self.assertIsNone(move.marker_of(self.root))
+        self.assertNotIn(self.project + "_postgres-pg19", self.host.volumes)
+        self.host.fail.clear()
+        self.assertEqual("succeeded", self.moved()["status"])
+
+    def test_a_failed_rollback_keeps_19_and_leaves_workloads_stopped(self):
+        self.on_eighteen()
+        self.host.fail.update(("up-19", "up-18"))
+        job = self.moved()
+        self.assertIn("Recovery incomplete", job["reason"])
+        self.assertIn(self.project + "_postgres-pg19", self.host.volumes)
+        self.assertIn(self.project + "_postgres-pg18", self.host.volumes)
+        self.assertEqual(["exited"] * 3, [self.state(key) for key in ("prod", "dev", "canary")])
+        self.assertEqual("blocked", move.status(self.root, self.host)["state"])
+
+    def test_an_existing_backup_is_never_overwritten(self):
+        self.on_eighteen()
+        backup = self.platform / "compose.pg18.yml"
+        backup.write_text("different")
+        job = self.moved()
+        self.assertEqual("failed", self.steps(job)["check"])
+        self.assertEqual("different", backup.read_text())
+        self.assertFalse(any(call[0] == "stop" for call in self.host.calls))
+
+    def test_the_move_never_writes_or_deletes_a_destination_created_by_someone_else(self):
+        self.host.fail.add("raced")
+        job = self.moved()
+        self.assertEqual("failed", self.steps(job)["restore"])
+        self.assertEqual({"foreign": True}, self.host.volumes[self.project + "_postgres-pg19"])
+        self.assertFalse(any(call[:2] == ["volume", "rm"] for call in self.host.calls))
+
+    def test_ambiguous_or_unreadable_legacy_history_stops_before_any_workload(self):
+        self.on_eighteen(retained=True)
+        record = self.platform / "postgres-move" / "moved.json"
+        for contents in (None, "bad JSON", "{}", '{"from":16, "to":18, "volume":"wrong", "kept":"wrong"}'):
+            with self.subTest(record=contents):
+                if contents is None:
+                    record.unlink()
+                else:
+                    record.write_text(contents)
+                self.assertIsNotNone(move.guard(self.root, docker=self.host))
+                self.assertEqual("blocked", move.status(self.root, self.host)["state"])
+                job = self.moved()
+                self.assertEqual("failed", self.steps(job)["check"])
+                self.assertFalse(any(call[0] in ("stop", "pull") for call in self.host.calls))
+
     def test_a_restore_that_differs_puts_16_back_and_starts_every_workload(self):
         self.host.fail.add("restore-differs")
         job = self.moved()
         self.assertEqual("failed", job["status"])
         self.assertEqual("failed", self.steps(job)["restore"])
-        self.assertIn("The restored data differs from 16's: wheelhouse_prod/public.audit_entries", job["reason"])
-        self.assertIn("recovered: 16 serves again with every stopped workload started", job["reason"])
+        self.assertIn("The restored data differs from the source: wheelhouse_prod/public.audit_entries", job["reason"])
+        self.assertIn("Recovered on PostgreSQL 16", job["reason"])
         self.assertIn("the dump stays in " + str(self.platform / "postgres-move" / "runs" / job["id"]), job["reason"])
-        self.assertNotIn(self.project + "_postgres-pg18", self.host.volumes)
+        self.assertNotIn(self.project + "_postgres-pg19", self.host.volumes)
         self.assertEqual(("postgres:16-alpine", "running"), (self.host.postgres()["image"], self.host.postgres()["state"]))
         self.assertEqual(self.before, (self.platform / "compose.yml").read_text())
-        self.assertFalse((self.platform / "postgres-move" / "moved.json").exists())
+        self.assertFalse((self.platform / "postgres-move" / "moved-pg19.json").exists())
         self.assertEqual(["running"] * 3, [self.state(key) for key in ("prod", "dev", "canary")])
         self.assertFalse(any(container["service"] == "move" for container in self.host.containers.values()))
         self.assertIn("PostgreSQL 16 data waits", move.guard(self.root, docker=self.host))
 
-    def test_18_that_does_not_come_up_returns_the_platform_to_16(self):
-        self.host.fail.add("up-18")
+    def test_19_that_does_not_come_up_returns_the_platform_to_16(self):
+        self.host.fail.add("up-19")
         job = self.moved()
         self.assertEqual("failed", job["status"])
         self.assertEqual("failed", self.steps(job)["switch"])
-        self.assertIn("recovered", job["reason"])
+        self.assertIn("Recovered on PostgreSQL 16", job["reason"])
         self.assertEqual(self.before, (self.platform / "compose.yml").read_text())
-        self.assertFalse((self.platform / "postgres-move" / "moved.json").exists())
+        self.assertFalse((self.platform / "postgres-move" / "moved-pg19.json").exists())
         postgres = self.host.postgres()
         self.assertEqual(("postgres:16-alpine", self.project + "_postgres"), (postgres["image"], postgres["volume"]))
-        self.assertNotIn(self.project + "_postgres-pg18", self.host.volumes)
+        self.assertNotIn(self.project + "_postgres-pg19", self.host.volumes)
         self.assertEqual(["running"] * 3, [self.state(key) for key in ("prod", "dev", "canary")])
 
     def test_a_failed_dump_stops_nothing_more_and_restarts_what_it_stopped(self):
@@ -340,11 +480,11 @@ class MoveTests(unittest.TestCase):
 
         def eighteen():
             self.host.postgres()["image"] = "postgres:18-alpine"
-        cases.append((eighteen, "runs postgres:18-alpine, not 16"))
+        cases.append((eighteen, "Expected PostgreSQL 16 on "))
 
         def leftover():
-            self.host.volumes[self.project + "_postgres-pg18"] = None
-        cases.append((leftover, self.project + "_postgres-pg18 exists already; review it"))
+            self.host.volumes[self.project + "_postgres-pg19"] = None
+        cases.append((leftover, self.project + "_postgres-pg19 exists already"))
 
         def no_sixteen():
             del self.host.volumes[self.project + "_postgres"]
@@ -353,6 +493,18 @@ class MoveTests(unittest.TestCase):
         def down():
             self.host.postgres()["state"] = "exited"
         cases.append((down, "The platform PostgreSQL does not run"))
+
+        def wrong_volume():
+            self.host.postgres()["volume"] = self.project + "_other"
+        cases.append((wrong_volume, "Expected PostgreSQL 16 on "))
+
+        def wrong_version():
+            self.host.fail.add("wrong-version")
+        cases.append((wrong_version, "PostgreSQL did not answer as 16"))
+
+        def unknown():
+            self.host.volumes[self.project + "_postgres-pg17"] = None
+        cases.append((unknown, "unrecognized PostgreSQL volume"))
         for arrange, message in cases:
             with self.subTest(message=message):
                 self.host = Host(self.root, self.project, self.networks)
@@ -375,7 +527,7 @@ class MoveTests(unittest.TestCase):
     def test_a_move_starts_once_and_never_on_a_moved_host(self):
         job = self.moved()
         self.assertEqual("succeeded", job["status"])
-        with self.assertRaisesRegex(move.Refused, "moved to 18 already"):
+        with self.assertRaisesRegex(move.Refused, "moved to 19 already"):
             move.new_job(self.root, "postgres-move:admin", "again")
         with self.assertRaisesRegex(move.Refused, "ran already"):
             move.run_job(self.root, job["id"], docker=self.host, kit=KIT)
@@ -386,10 +538,11 @@ class MoveTests(unittest.TestCase):
     def test_status_reads_names_and_states_only(self):
         reading = move.status(self.root, docker=self.host)
         self.assertEqual(("needs-move", self.role, 16), (reading["state"], reading["role"], reading["postgres"]["major"]))
-        self.assertEqual({"previous": {"name": self.project + "_postgres", "present": True},
-                          "current": {"name": self.project + "_postgres-pg18", "present": False}}, reading["volumes"])
+        self.assertEqual({"16": {"name": self.project + "_postgres", "present": True},
+                          "18": {"name": self.project + "_postgres-pg18", "present": False},
+                          "19": {"name": self.project + "_postgres-pg19", "present": False}}, reading["volumes"])
         # A journal no process carries any more reads as interrupted, with what to do.
-        job = move.new_job(self.root, "postgres-move:admin", "PostgreSQL 18")
+        job = move.new_job(self.root, "postgres-move:admin", "PostgreSQL 19")
         path = self.platform / "postgres-move" / "jobs" / (job["id"] + ".json")
         path.write_text(json.dumps({**job, "status": "running"}))
         self.assertEqual("interrupted", move.status(self.root, docker=self.host)["moves"][0]["status"])
@@ -397,11 +550,11 @@ class MoveTests(unittest.TestCase):
 
 class ProductsMoveTests(MoveTests):
     """A products host: its Compose file is rendered from the template and its site nodes, so the move renders it again
-    from the kit's 18 template and keeps both 16 files."""
+    from the kit's 19 template and keeps both source files."""
     project, role, template, networks = "wheelhouse-products", "products", "products.compose.yml", ("platform",)
 
     def lay_out(self):
-        (self.platform / "products.compose.yml").write_text(sixteen(self.template))
+        (self.platform / "products.compose.yml").write_text(previous_template(self.template, 16))
         (self.platform / "sites.json").write_text(json.dumps({"nodes": [
             {"name": "ocharo-desk-dev", "address": "172.30.0.65", "product": "ocharo-platform", "site": "app",
              "environment": "dev"}]}))
@@ -418,12 +571,11 @@ class ProductsMoveTests(MoveTests):
                 for key, (project, service) in names.items()}
 
     def assert_switched(self):
-        # Rendered again from the kit's 18 template, with the host's site node kept; both 16 files stay beside it.
         compose = (self.platform / "compose.yml").read_text()
         self.assertTrue(compose.startswith((KIT / self.template).read_text().rstrip("\n") + "\n"))
         self.assertIn("  ocharo-desk-dev:\n", compose)
         self.assertEqual((KIT / self.template).read_text(), (self.platform / "products.compose.yml").read_text())
-        self.assertEqual(sixteen(self.template), (self.platform / "products.compose.pg16.yml").read_text())
+        self.assertEqual(previous_template(self.template, 16), (self.platform / "products.compose.pg16.yml").read_text())
         self.assertEqual(self.before, (self.platform / "compose.pg16.yml").read_text())
 
 
@@ -448,22 +600,27 @@ class GuardCliTests(unittest.TestCase):
                                "--project", project], capture_output=True, text=True,
                               env={**os.environ, "PATH": str(self.bin) + os.pathsep + os.environ["PATH"]})
 
-    def test_a_fresh_host_and_a_stand_in_that_answers_exit_0_may_start_18(self):
+    def test_only_a_successful_check_on_a_fresh_host_allows_19(self):
         result = self.check()
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertIn("PostgreSQL 18 may start on this host.", result.stdout)
+        self.assertIn("PostgreSQL 19 may start on this host.", result.stdout)
+        self.answer("exit 1")
+        self.assertEqual(3, self.check().returncode)
 
     def test_16_data_without_a_recorded_move_refuses_until_the_move_is_recorded(self):
-        self.answer('[ "$1 $2" = "volume inspect" ] && echo "$5"')
+        self.answer('echo wheelhouse-platform_postgres; echo wheelhouse-products_postgres')
         result = self.check()
         self.assertEqual(3, result.returncode)
-        self.assertIn("Refused: PostgreSQL 16 data waits in wheelhouse-platform_postgres; 18 would start empty beside "
-                      "it. Move it first: postgres-move.py move (vps.md § PostgreSQL 18)", result.stderr)
+        self.assertIn("Refused: PostgreSQL 16 data waits in wheelhouse-platform_postgres. Move it first with "
+                      "postgres-move.py move (vps.md § PostgreSQL 19)", result.stderr)
         products = self.check("wheelhouse-products")
         self.assertIn("wheelhouse-products_postgres", products.stderr)
         folder = self.root / "platform" / "postgres-move"
         folder.mkdir(parents=True)
-        (folder / "moved.json").write_text(json.dumps({"from": 16, "to": 18}))
+        (folder / "moved-pg19.json").write_text(json.dumps({"from": 16, "to": 19,
+            "volume": "wheelhouse-platform_postgres-pg19", "kept": "wheelhouse-platform_postgres"}))
+        self.assertEqual(3, self.check().returncode)
+        self.answer("echo wheelhouse-platform_postgres; echo wheelhouse-platform_postgres-pg19")
         self.assertEqual(0, self.check().returncode)
 
     def test_every_kit_script_asks_before_it_installs_the_platform_compose_file(self):
@@ -474,19 +631,21 @@ class GuardCliTests(unittest.TestCase):
                 self.assertIn(guard, text)
                 self.assertLess(text.index(guard), text.index('"$script_dir/platform.compose.yml"'))
         self.assertIn("bootstrap-products.sh postgres-move.py; do", (KIT / "bootstrap.sh").read_text())
+        products = (KIT / "bootstrap-products.sh").read_text()
+        self.assertLess(products.index('"$kit/postgres-move.py" check'), products.index('"$kit/products.compose.yml"'))
 
     @unittest.skipIf(os.geteuid() == 0, "running as root would pass the deploy-account check")
     def test_a_move_needs_a_reason_and_the_project_typed(self):
         platform = self.root / "platform"
         platform.mkdir(parents=True)
-        (platform / "compose.yml").write_text(sixteen("platform.compose.yml"))
+        (platform / "compose.yml").write_text(previous_template("platform.compose.yml", 16))
         errors = io.StringIO()
         with mock.patch.object(sys, "stderr", errors):
             self.assertEqual(2, move.main(["move", "--root", str(self.root)], io.StringIO()))
         self.assertIn("Give a one-line --reason", errors.getvalue())
         with mock.patch.object(move.subprocess, "Popen") as spawned, mock.patch.object(sys, "stderr", errors), \
                 mock.patch("builtins.input", lambda prompt: "wheelhouse"):
-            self.assertEqual(2, move.main(["move", "--root", str(self.root), "--reason", "PostgreSQL 18"],
+            self.assertEqual(2, move.main(["move", "--root", str(self.root), "--reason", "PostgreSQL 19"],
                                           io.StringIO()))
         spawned.assert_not_called()
         self.assertIn("Not confirmed; nothing changed", errors.getvalue())

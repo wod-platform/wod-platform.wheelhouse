@@ -2,7 +2,6 @@ using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Testcontainers.PostgreSql;
 using WoD.Sdk.Beta.Be.Caching.Memo;
 using WoD.Sdk.Beta.Be.Integrations.GitHub;
 using WoD.Sdk.Beta.Be.Mediator.Result;
@@ -26,7 +25,7 @@ namespace Wheelhouse.Tests.E2E.Harness;
 public sealed class WheelhouseAppFixture : IAsyncLifetime
 {
     // The PostgreSQL major every wow2 host and test runs (postgres convention § Version).
-    private readonly PostgresFixture _postgres = new(new PostgreSqlBuilder().WithImage("postgres:18-alpine").Build());
+    private readonly PostgresFixture _postgres = new();
 
     private WebApiTestHost<Program>? _host;
     private bool _respawnerReady;

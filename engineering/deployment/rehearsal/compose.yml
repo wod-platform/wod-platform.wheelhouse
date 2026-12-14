@@ -1,9 +1,9 @@
 # The local server: an SSH target driving the host Docker daemon, an ingress, a registry, a product database,
 # an optional vault, and the Wheelhouse console itself (`rehearse.py console`).
 # Settings live at the same absolute path inside the target and on the host, so bind sources resolve.
-# PostgreSQL 18 keeps its data under /var/lib/postgresql/18/docker and refuses a volume at /var/lib/postgresql/data;
-# each database volume names its major, so a rig left on 16 starts 18 on new, empty volumes and keeps the old ones
-# (`docker volume ls`), never 18 on a 16 data directory.
+# PostgreSQL 19 keeps its data under /var/lib/postgresql/19/docker and refuses a volume at /var/lib/postgresql/data;
+# each database volume names its major, so a rig left on 16 or 18 starts 19 on new, empty volumes and keeps the old ones
+# (`docker volume ls`), never 19 on an existing cluster.
 name: wheelhouse-rehearsal
 services:
   target:
@@ -42,14 +42,14 @@ services:
       - "127.0.0.1:15000:5000"
     restart: unless-stopped
   database:
-    image: postgres:18-alpine
+    image: postgres:19-alpine
     environment:
       POSTGRES_DB: foreverpin
       POSTGRES_USER: foreverpin
       POSTGRES_PASSWORD_FILE: /run/rehearsal/database-password
     volumes:
       - ${REHEARSAL_STATE}/secrets/database-password:/run/rehearsal/database-password:ro
-      - database-pg18:/var/lib/postgresql
+      - database-pg19:/var/lib/postgresql
     networks:
       default: {}
       platform:
@@ -84,7 +84,7 @@ services:
         condition: service_healthy
     restart: unless-stopped
   vault-db:
-    image: postgres:18-alpine
+    image: postgres:19-alpine
     profiles: [vault]
     environment:
       POSTGRES_USER: postgres
@@ -92,7 +92,7 @@ services:
     volumes:
       - ${REHEARSAL_STATE}/vault/db_admin_password:/run/secrets/db_admin_password:ro
       - ${REHEARSAL_STATE}/vault/db_init.sql:/docker-entrypoint-initdb.d/10-vault.sql:ro
-      - vault-db-pg18:/var/lib/postgresql
+      - vault-db-pg19:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d secrets_vault"]
       interval: 2s
@@ -137,7 +137,7 @@ services:
     restart: unless-stopped
     mem_limit: 512m
   console-db:
-    image: postgres:18-alpine
+    image: postgres:19-alpine
     profiles: [console]
     environment:
       POSTGRES_DB: wheelhouse
@@ -145,7 +145,7 @@ services:
       POSTGRES_PASSWORD_FILE: /run/console/database-password
     volumes:
       - ${REHEARSAL_STATE}/console/database-password:/run/console/database-password:ro
-      - console-db-pg18:/var/lib/postgresql
+      - console-db-pg19:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U wheelhouse -d wheelhouse"]
       interval: 2s
@@ -176,7 +176,7 @@ services:
     restart: unless-stopped
   # The database for Wheelhouse run from an IDE (appsettings.Local.json); loopback-only dev credentials.
   dev-db:
-    image: postgres:18-alpine
+    image: postgres:19-alpine
     profiles: [dev]
     environment:
       POSTGRES_DB: wheelhouse
@@ -185,7 +185,7 @@ services:
     ports:
       - "127.0.0.1:15432:5432"
     volumes:
-      - dev-db-pg18:/var/lib/postgresql
+      - dev-db-pg19:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U wheelhouse -d wheelhouse"]
       interval: 2s
@@ -255,11 +255,11 @@ secrets:
     environment: WOD_PACKAGES_TOKEN
 volumes:
   deployments:
-  database-pg18:
-  vault-db-pg18:
-  console-db-pg18:
+  database-pg19:
+  vault-db-pg19:
+  console-db-pg19:
   console-keys:
-  dev-db-pg18:
+  dev-db-pg19:
   products-docker:
   products-root:
   fresh-docker:

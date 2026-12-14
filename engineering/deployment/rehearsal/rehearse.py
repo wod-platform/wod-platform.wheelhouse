@@ -1739,7 +1739,7 @@ def ledger_inventory():
 def ledger_database():
     """Ledger's dev database on the products host, placed as `prepare.py --database` places one: its own role owning only
     it, and the owner-only database.json the runner fills the migrate key from. By hand, so a products host still on
-    PostgreSQL 16, which prepare.py refuses until its move, takes it too. An existing placement stays."""
+    PostgreSQL 16 or 18, which prepare.py refuses until its move, takes it too. An existing placement stays."""
     path = PRODUCTS_ROOT + "/config/" + LEDGER_TARGET + "/database.json"
     if as_deploy("test -e " + path, check=False).returncode == 0:
         return

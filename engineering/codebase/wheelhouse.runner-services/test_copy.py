@@ -122,6 +122,9 @@ class CopyTests(unittest.TestCase):
                           "drop pilot_dev", "list", "restore pilot_dev", "count pilot_dev"], flow)
         self.assertIn(('pilot_dev', 'CREATE EXTENSION IF NOT EXISTS "pg_trgm";\n'), CopyDocker.psql_calls)
         restore = CopyDocker.restores[0]
+        self.assertEqual("postgres:18-alpine", record["snapshot"]["image"])
+        for command in [*CopyDocker.dumps, restore]:
+            self.assertIn("postgres:18-alpine", command)
         for flag in ("--no-owner", "--no-privileges", "--single-transaction", "--no-password"):
             self.assertIn(flag, restore)
         self.assertEqual(("pilot_dev", "/snapshot/copy-pilotold_dev.dump.restore"),

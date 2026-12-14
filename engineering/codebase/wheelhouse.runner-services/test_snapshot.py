@@ -34,6 +34,8 @@ class SnapshotDocker:
         self.events.append("verify")
 
     def execute(self, arguments, step, timeout=600):
+        if arguments[:2] == ["docker", "ps"] and "label=com.docker.compose.service=postgres" in arguments:
+            return ""
         if arguments[:3] == ["docker", "volume", "inspect"]:
             if arguments[-1] not in self.volumes:
                 raise runner.CommandFailed("docker volume inspect failed (exit 1)")
@@ -114,6 +116,74 @@ class SnapshotTests(unittest.TestCase):
 
     def runs(self):
         return [event for event in SnapshotDocker.events if isinstance(event, tuple)]
+
+    def test_database_settings_is_dumped_once_with_the_current_postgres_client(self):
+        connection = "Host=platform-postgres;Database=pilot_prod;Username=pilot;Password=DO_NOT_LOG"
+        path = self.root / "settings.json"
+        self.manifest["requiredConfiguration"]["api"] = ["DatabaseSettings:ConnectionString"]
+        self.save()
+        for other in ({}, {"ConnectionStrings": {"AlsoPilot": connection}}):
+            with self.subTest(legacy_alias=bool(other)):
+                path.write_text(json.dumps({"DatabaseSettings": {"ConnectionString": connection}, **other}))
+                SnapshotDocker.events = []
+                result = self.apply()
+                self.assertEqual("succeeded", result["status"])
+                dumps = [entry for entry in self.runs() if entry[1].startswith("pg_dump ")]
+                self.assertEqual(["pg_dump pilot_prod"], [entry[1] for entry in dumps])
+                self.assertIn("postgres:19-alpine", dumps[0][2])
+                self.assertIn("postgres:19-alpine pg_restore", result["snapshot"]["restore"][1])
+                self.assertNotIn("DO_NOT_LOG", " ".join(dumps[0][2]))
+                self.assertNotIn("DO_NOT_LOG", json.dumps(result))
+
+    def test_managed_client_tracks_the_server_for_dump_and_restore(self):
+        for major in (16, 18, 19):
+            with self.subTest(major=major), patch.object(runner, "platform_postgres", return_value="pg-id"):
+                docker = SnapshotDocker(self.target, {})
+                with patch.object(docker, "execute", return_value=f"postgres (PostgreSQL) {major}.1\n") as probe:
+                    taken = runner.take_snapshot(self.root, str(major), {**self.target, "render": True},
+                                                 {}, {}, "pilot-prod", docker, sources=runner.snapshot_sources(
+                                                     self.target, self.manifest, {}, "pilot-prod"))
+                probe.assert_called_once_with(["docker", "exec", "pg-id", "postgres", "--version"],
+                                              "Read PostgreSQL version", timeout=30)
+                self.assertEqual(f"postgres:{major}-alpine", taken["image"])
+                self.assertIn(taken["image"], self.runs()[-1][2])
+                self.assertIn(taken["image"] + " pg_restore", taken["restore"][0])
+
+    def test_mixed_databases_cannot_apply_a_fallback_to_a_managed_snapshot(self):
+        docker = SnapshotDocker(self.target, {})
+        details = [{"Id": "pg-id", "Config": {"Labels": {"com.docker.compose.project": "wheelhouse-products"}},
+                    "NetworkSettings": {"Networks": {"platform": {"Aliases": ["wheelhouse-postgres"]}}}}]
+        managed = {"host": "wheelhouse-postgres", "port": 5432}
+        external = {"host": "elsewhere", "port": 5432}
+        with patch.object(docker, "execute", side_effect=["pg-id", json.dumps(details)]):
+            with self.assertRaisesRegex(runner.Rejected, "platform and external"):
+                runner.snapshot_client_image(docker, self.target, [external, managed], runner.SNAPSHOT_IMAGE)
+        with self.assertRaisesRegex(runner.Rejected, "No platform PostgreSQL"):
+            runner.snapshot_client_image(docker, self.target, [managed], runner.SNAPSHOT_IMAGE)
+        self.assertEqual([], self.runs())
+
+    def test_unknown_managed_server_version_stops_before_dump(self):
+        docker = SnapshotDocker(self.target, {})
+        with patch.object(docker, "execute", return_value="unknown"), self.assertRaises(runner.Rejected):
+            runner.snapshot_client_image(docker, self.target, [{}], runner.SNAPSHOT_IMAGE, "pg-id")
+        self.assertEqual([], self.runs())
+
+    def test_same_database_on_different_ports_keeps_both_dumps(self):
+        primary = "Host=platform-postgres;Database=pilot_prod;Username=pilot"
+        (self.root / "settings.json").write_text(json.dumps({
+            "Database": {"Connection": "x"}, "DatabaseSettings": {"ConnectionString": primary},
+            "ConnectionStrings": {"Other": primary + ";Port=5544"}}))
+        result = self.apply()
+        self.assertEqual("succeeded", result["status"])
+        self.assertEqual(["platform-postgres-pilot_prod.dump", "platform-postgres-5544-pilot_prod.dump"],
+                         [item["file"] for item in result["snapshot"]["databases"]])
+
+    def test_target_can_pin_a_matching_client_for_an_older_database(self):
+        self.target["snapshot"] = {"image": "postgres:18-alpine"}
+        result = self.apply()
+        self.assertEqual("succeeded", result["status"])
+        self.assertIn("postgres:18-alpine", self.runs()[0][2])
+        self.assertIn("postgres:18-alpine pg_restore", result["snapshot"]["restore"][1])
 
     def test_prod_snapshots_each_database_once_and_each_existing_volume_before_pulling(self):
         result = self.apply()

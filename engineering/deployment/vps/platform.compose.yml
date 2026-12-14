@@ -23,15 +23,14 @@ x-canary-node: &canary-node
     options: { max-size: 10m, max-file: "3" }
 services:
   postgres:
-    # PostgreSQL 18 keeps its cluster in /var/lib/postgresql/18/docker and refuses a 16 data directory, so its
-    # volume names the major; a host's 16 data stays in `postgres` until postgres-move.py moves it (vps.md).
-    image: postgres:18-alpine
+    # Existing hosts move with postgres-move.py before the kit can install this file.
+    image: postgres:19-alpine
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD_FILE: /run/bootstrap/postgres-password
       POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
     volumes:
-      - postgres-pg18:/var/lib/postgresql
+      - postgres-pg19:/var/lib/postgresql
       - ./.secrets/postgres-password:/run/bootstrap/postgres-password:ro
       - ./.secrets/wheelhouse-dev.sql:/docker-entrypoint-initdb.d/10-wheelhouse-dev.sql:ro
     networks:
@@ -119,6 +118,6 @@ networks:
     name: platform
     external: true
 volumes:
-  postgres-pg18:
+  postgres-pg19:
   canary-dev:
   canary:

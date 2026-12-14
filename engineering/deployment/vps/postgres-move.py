@@ -1,26 +1,11 @@
 #!/usr/bin/env python3
-"""Moves a Wheelhouse host's platform PostgreSQL from 16 to 18 by dump and restore, and reads where it stands. Runs on
-the control host or a products host as wheelhouse-deploy, from the kit folder (it installs the kit's Compose template
-beside it and imports prepare.py from there). vps.md § PostgreSQL 18.
+"""Move Wheelhouse PostgreSQL 16 or 18 to 19 on a separate volume. See vps.md for verification and recovery.
 
-  status [--json]                        the platform PostgreSQL's image, its 16 and 18 volumes, the move and its runs
-  check [--project NAME]                 exit 0 when 18 may start; 3 while 16 data waits for the move or a move runs;
-                                         the kit's scripts ask it before they install the platform Compose file
-  move   --reason TEXT [--actor NAME]    starts the move detached and prints its job; --wait follows it instead.
-         [--wait] [--yes] [--json]       Asks for the platform's project typed unless --yes
-
-The move, each step recorded in <root>/platform/postgres-move/jobs/<job>.json as it runs:
-  check    16 runs on <project>_postgres, no move ran, every target unlocked (held to the end), room on disk
-  stop     every running workload on the host's `control` and `platform` networks: consoles, products, the canary
-  dump     pg_dumpall with PostgreSQL 18's client, and every table's row count in every database
-  restore  into 18 on a new volume, <project>_postgres-pg18, in a temporary container; databases, roles and every
-           table's rows must match
-  switch   the 18 Compose file and the move marker; PostgreSQL recreated on 18 at the same addresses and aliases
-  start    the workloads it stopped, each until healthy
-
-The 16 volume is never touched, so the move can be undone (vps.md). A failure before the workloads start again removes
-the new volume, puts the 16 Compose file back and starts the stopped workloads on 16 again. Nothing here prints a
-password or any row; database output is discarded. Only the Python standard library and the Docker CLI are needed."""
+  status [--json]                        show the installed cluster, volume generations and recent moves
+  check [--project NAME]                 exit 0 when 19 may start, 3 when the kit must stop
+  move   --reason TEXT [--actor NAME]    run detached as wheelhouse-deploy after typed project confirmation
+         [--wait] [--yes] [--json]       --wait follows progress, --yes skips the prompt
+"""
 import argparse
 import datetime
 import fcntl
@@ -42,20 +27,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import prepare  # noqa: E402
 
 ROOT = Path("/srv/wheelhouse")
-IMAGE = "postgres:18-alpine"
-MAJOR = 18
+MAJOR = prepare.POSTGRES_MAJOR
+IMAGE = "postgres:" + str(MAJOR) + "-alpine"
 # The Compose project each kit names, its host role and the kit template the move installs for it.
 ROLES = {prepare.CONTROL_PROJECT: ("control", "platform.compose.yml"),
          prepare.PRODUCTS_PROJECT: ("products", "products.compose.yml")}
-# 16 kept its cluster in the `postgres` volume at /var/lib/postgresql/data; 18 keeps it in `postgres-pg18` at
-# /var/lib/postgresql (the cluster in 18/docker) and refuses a 16 data directory.
-PREVIOUS = prepare.PREVIOUS_VOLUME
-CURRENT = "postgres-pg18"
+CURRENT = prepare.POSTGRES_VOLUMES[MAJOR]
 NETWORKS = ("control", "platform")
 FOLDER = prepare.MOVE_FOLDER
 MARKER = prepare.MOVE_MARKER
-STEPS = (("check", "Check the host"), ("stop", "Stop the workloads"), ("dump", "Dump PostgreSQL 16"),
-         ("restore", "Restore into PostgreSQL 18"), ("switch", "Switch the platform to 18"),
+STEPS = (("check", "Check the host"), ("stop", "Stop the workloads"), ("dump", "Dump PostgreSQL {source}"),
+         ("restore", "Restore into PostgreSQL 19"), ("switch", "Switch the platform to 19"),
          ("start", "Start the workloads"))
 STOP_SECONDS = 30
 READY_SECONDS = 180
@@ -162,9 +144,8 @@ def project_of(root):
     raise Refused("No platform Compose file in " + str(platform))
 
 
-def volume_present(docker, name):
-    result = docker.run(["volume", "inspect", "--format", "{{.Name}}", name], timeout=30, check=False)
-    return result.returncode == 0 and result.stdout.strip() == name
+def volume_names(docker):
+    return set(docker.run(prepare.LIST_VOLUMES, timeout=30).stdout.splitlines())
 
 
 def marker_of(root):
@@ -177,15 +158,10 @@ def busy(root):
 
 
 def guard(root, project=None, docker=None):
-    """Why PostgreSQL 18 must not start on this host now, or None when it may (prepare.postgres_guard): a move runs, or
-    16 data waits in the previous volume with no move recorded, where 18 would start empty beside it. bootstrap.sh,
-    retire-test.sh and migrate-control-network.sh ask it through `check` before they install the platform Compose
-    file; prepare.py --server products asks it before it renders one."""
+    """Return a refusal if installing the PostgreSQL 19 template would bypass a move."""
     project = project or project_of(root)
     require(project in ROLES, "Unknown platform project: " + str(project))
-    # Without a Docker of the caller's, prepare.py's own reading: a host without the Docker CLI holds no volume yet.
-    present = (lambda name: volume_present(docker, name)) if docker else None
-    return prepare.postgres_guard(Path(root), project, present)
+    return prepare.postgres_guard(Path(root), project, volume_names(docker) if docker else None)
 
 
 def postgres_container(docker, project):
@@ -194,10 +170,15 @@ def postgres_container(docker, project):
                           "--filter", "label=com.docker.compose.service=postgres"], timeout=30).stdout.split()
     if not listing:
         return None
-    image, state = (docker.run(["inspect", "--format", "{{.Config.Image}}|{{.State.Status}}", listing[0]],
-                               timeout=30).stdout.strip().split("|", 1) + [""])[:2]
+    require(len(listing) == 1, "Several platform PostgreSQL containers exist. Review them before moving")
+    image, state, mounts = docker.run(["inspect", "--format", "{{.Config.Image}}|{{.State.Status}}|{{json .Mounts}}",
+                                       listing[0]], timeout=30).stdout.strip().split("|", 2)
     found = re.match(r"(?:[^/]+/)*postgres:(\d+)", image)
-    return {"id": listing[0], "image": image, "major": int(found.group(1)) if found else None, "state": state}
+    major = int(found.group(1)) if found else None
+    data = [mount for mount in json.loads(mounts) if mount["Destination"].startswith("/var/lib/postgresql")]
+    destination = "/var/lib/postgresql/data" if major == 16 else "/var/lib/postgresql"
+    volume = data[0].get("Name") if len(data) == 1 and data[0]["Destination"] == destination else None
+    return {"id": listing[0], "image": image, "major": major, "state": state, "volume": volume}
 
 
 def jobs_of(root, limit=KEEP_JOBS):
@@ -225,28 +206,48 @@ def shown(job, running):
             fresh = False
         if not fresh:
             result["status"] = "interrupted"
-            result["reason"] = result.get("reason") or ("The move stopped before it finished; read its steps, start "
-                                                        "what it stopped and remove what it created (vps.md)")
+            result["reason"] = result.get("reason") or ("Move interrupted. Verify the active cluster and retained "
+                                                        "volumes before restarting workloads (vps.md)")
     return result
 
 
 def status(root, docker=None):
-    """Where the host's platform PostgreSQL stands: `needs-move` (16 data, no move yet), `moving`, `moved` (18 on the
-    moved data, 16 kept) or `current` (18 from the start). Names, images and states only."""
+    """Report all three generations. An earlier move never certifies a move to 19."""
     docker = docker or Docker()
     project = project_of(root)
     role = ROLES[project][0]
     running = busy(root)
     container = postgres_container(docker, project)
-    previous, current = project + "_" + PREVIOUS, project + "_" + CURRENT
-    volumes = {"previous": {"name": previous, "present": volume_present(docker, previous)},
-               "current": {"name": current, "present": volume_present(docker, current)}}
-    marker = marker_of(root)
-    state = ("moving" if running else "moved" if marker else "needs-move" if volumes["previous"]["present"]
-             else "current")
+    names = volume_names(docker)
+    volumes = {}
+    for major in prepare.POSTGRES_VOLUMES:
+        name = prepare.postgres_volume(project, major)
+        volumes[str(major)] = {"name": name, "present": name in names}
+    marker, problem = None, None
+    if running:
+        state = "moving"
+    else:
+        try:
+            major = prepare.postgres_major(root, project, names)
+            marker = marker_of(root)
+            if major in (16, 18):
+                require(prepare.compose_major(Path(root) / "platform" / "compose.yml", project) == major,
+                        "The platform Compose file and source volume disagree")
+                require(container and container["major"] == major and container["volume"] == volumes[str(major)]["name"]
+                        and container["state"] == "running", "Start the matching source PostgreSQL before moving")
+                state = "needs-move"
+            else:
+                problem = prepare.postgres_guard(root, project, names)
+                if marker and (not container or container["state"] != "running"):
+                    problem = "The recorded PostgreSQL 19 cluster is not running"
+                if container and (container["major"] != major or container["volume"] != volumes[str(MAJOR)]["name"]):
+                    problem = "The platform PostgreSQL container and volume do not match"
+                state = "blocked" if problem else "moved" if marker else "current"
+        except prepare.Refused as error:
+            state, problem = "blocked", str(error)
     return {"project": project, "role": role, "state": state,
             "postgres": None if container is None else {key: container[key] for key in ("image", "major", "state")},
-            "volumes": volumes, "moved": marker, "running": running, "target": MAJOR, "image": IMAGE,
+            "volumes": volumes, "moved": marker, "running": running, "target": MAJOR, "image": IMAGE, "reason": problem,
             "script": "sha256:" + hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:12],
             "moves": [shown(job, running) for job in jobs_of(root, 10)]}
 
@@ -263,6 +264,15 @@ def psql(docker, container, database, sql, timeout=600):
                          "-v", "ON_ERROR_STOP=1"], timeout=timeout, stdin=sql, check=False)
     require(result.returncode == 0, "psql in " + database + " failed (exit " + str(result.returncode) + ")")
     return [line for line in result.stdout.splitlines() if line]
+
+
+def verify_server(docker, container, major, volume):
+    require(container and container["state"] == "running", "The platform PostgreSQL does not run")
+    require(container["major"] == major and container["volume"] == volume,
+            "Expected PostgreSQL " + str(major) + " on " + volume + ". Review the platform container and its mount")
+    version = psql(docker, container["id"], "postgres", "SHOW server_version_num;\n")
+    require(version and version[0].isdigit() and int(version[0]) // 10000 == major,
+            "PostgreSQL did not answer as " + str(major))
 
 
 def inventory(docker, container):
@@ -305,13 +315,16 @@ class Move:
         self.platform = self.root / "platform"
         self.folder = folder_of(self.root)
         self.path = self.folder / "jobs" / (job["id"] + ".json")
-        self.previous = self.project + "_" + PREVIOUS
+        self.source_major = job["from"]
+        self.previous = prepare.postgres_volume(self.project, self.source_major)
         self.current = self.project + "_" + CURRENT
         self.temporary = self.project + "-postgres-move-" + job["id"][:8]
         self.run_folder = self.folder / "runs" / job["id"]
         self.locks, self.stopped, self.before = [], [], None
-        self.created = self.switched = self.restarted = False
-        self.backups = []
+        self.created = self.temporary_started = self.switched = self.restarted = False
+        files = ["compose.yml"] + (["products.compose.yml"] if self.role == "products" else [])
+        self.backups = [(self.platform / name.replace(".yml", ".pg" + str(self.source_major) + ".yml"),
+                         self.platform / name) for name in files]
 
     # ---- the journal ----
 
@@ -334,14 +347,19 @@ class Move:
 
     def check(self):
         container = postgres_container(self.docker, self.project)
-        require(container is not None and container["state"] == "running",
-                "The platform PostgreSQL does not run; start it with Compose first")
-        require(container["major"] == 16, "The platform PostgreSQL runs " + str(container["image"]) + ", not 16")
-        require(marker_of(self.root) is None, "A move to 18 is recorded already (" + MARKER + ")")
-        require(volume_present(self.docker, self.previous), "No 16 data in " + self.previous)
-        require(not volume_present(self.docker, self.current),
-                self.current + " exists already; review it and remove it before moving")
-        require((self.kit / self.template).is_file(), "The kit beside this script lacks " + self.template)
+        names = volume_names(self.docker)
+        require(self.current not in names, self.current + " exists already. Review it before moving")
+        require(self.previous in names, "No " + str(self.source_major) + " data in " + self.previous)
+        require(prepare.postgres_major(self.root, self.project, names) == self.source_major,
+                "The source volume and the installed Compose file disagree")
+        verify_server(self.docker, container, self.source_major, self.previous)
+        require(prepare.compose_major(self.kit / self.template, self.project) == MAJOR,
+                "The kit must contain the PostgreSQL 19 template")
+        for backup, source in self.backups:
+            require(prepare.compose_major(source, self.project) == self.source_major,
+                    "The installed Compose files disagree about the PostgreSQL source")
+            require(not backup.is_symlink() and (not backup.exists() or backup.read_bytes() == source.read_bytes()),
+                    "Review the existing backup " + backup.name + " before moving")
         self.source = container["id"]
         self.lock_targets()
         self.docker.run(["pull", "--quiet", IMAGE], timeout=1800)
@@ -355,7 +373,7 @@ class Move:
                 continue
             require(free >= needed, "Only " + gib(free) + " free under " + str(path) + "; the move needs " + gib(needed))
         self.job["facts"].update(bytes=size, source=container["image"])
-        return ("16 runs on " + self.previous + " (" + gib(size) + "); " + str(len(self.locks))
+        return (str(self.source_major) + " runs on " + self.previous + " (" + gib(size) + "); " + str(len(self.locks))
                 + " targets locked; " + IMAGE + " pulled")
 
     def docker_root(self):
@@ -422,9 +440,17 @@ class Move:
                 + plural(facts["rows"], "row") + " and " + plural(facts["roles"], "role") + " dumped ("
                 + gib(facts["dumpBytes"]) + ")")
 
+    def verify_destination(self):
+        owner = self.docker.run(["volume", "inspect", "--format",
+                                 '{{index .Labels "wheelhouse.postgres-move"}}', self.current], timeout=30)
+        require(owner.stdout.strip() == self.job["id"], "The destination volume does not belong to this move")
+
     def restore(self):
+        require(self.current not in volume_names(self.docker), self.current + " already exists. Review it before moving")
         self.docker.run(["volume", "create", "--label", "com.docker.compose.project=" + self.project,
-                         "--label", "com.docker.compose.volume=" + CURRENT, self.current], timeout=60)
+                         "--label", "com.docker.compose.volume=" + CURRENT,
+                         "--label", "wheelhouse.postgres-move=" + self.job["id"], self.current], timeout=60)
+        self.verify_destination()
         self.created = True
         self.docker.run(["run", "--detach", "--name", self.temporary, "--network", "none",
                          "--label", "wheelhouse.postgres-move=" + self.job["id"],
@@ -432,38 +458,36 @@ class Move:
                          "-e", "POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256",
                          "-v", str(self.platform / ".secrets" / "postgres-password") + ":/run/move/postgres-password:ro",
                          "-v", self.current + ":/var/lib/postgresql", IMAGE], timeout=120)
+        self.temporary_started = True
         self.ready(self.temporary)
         code = self.docker.stream(["exec", "-i", self.temporary, "psql", "-U", "postgres", "-d", "postgres", "-X", "-q",
                                    "-v", "ON_ERROR_STOP=1"], restore_lines(self.run_folder / "all.sql"), 3600)
-        require(code == 0, "The restore stopped at an error (psql exit " + str(code) + "); 16 is untouched")
+        require(code == 0, "The restore stopped at an error (psql exit " + str(code) + "). Source retained")
         after = inventory(self.docker, self.temporary)
         differ = differences(self.before, after)
-        require(not differ, "The restored data differs from 16's: " + ", ".join(differ[:8])
+        require(not differ, "The restored data differs from the source: " + ", ".join(differ[:8])
                 + (" and " + str(len(differ) - 8) + " more" if len(differ) > 8 else ""))
         self.docker.run(["stop", "--time", str(STOP_SECONDS), self.temporary], timeout=STOP_SECONDS + 60)
         self.docker.run(["rm", self.temporary], timeout=60)
+        self.temporary_started = False
         return ("Restored into " + self.current + " on " + IMAGE + "; " + plural(len(after["databases"]), "database")
-                + ", " + plural(len(after["tables"]), "table") + " and every row count match 16's")
+                + ", " + plural(len(after["tables"]), "table") + " and every row count match the source")
 
     def ready(self, container):
         deadline = self.clock() + READY_SECONDS
         # Over TCP: while initdb runs, the image's temporary server listens on its socket only.
         while self.docker.run(["exec", container, "pg_isready", "--host", "127.0.0.1", "--username", "postgres"],
                               timeout=30, check=False).returncode:
-            require(self.clock() < deadline, "PostgreSQL 18 did not get ready within " + str(READY_SECONDS) + "s")
+            require(self.clock() < deadline, "PostgreSQL 19 did not get ready within " + str(READY_SECONDS) + "s")
             self.sleep(2)
 
     def switch(self):
-        files = ["compose.yml"] + (["products.compose.yml"] if self.role == "products" else [])
-        for name in files:
-            source = self.platform / name
-            backup = self.platform / name.replace(".yml", ".pg16.yml")
-            shutil.copyfile(source, backup)
-            backup.chmod(0o600)
-            self.backups.append((backup, source))
-        write_json(self.folder / MARKER, {"from": 16, "to": MAJOR, "image": IMAGE, "volume": self.current,
-                                          "kept": self.previous, "job": self.job["id"], "at": now(),
-                                          "compose": [str(backup.name) for backup, _ in self.backups]})
+        self.verify_destination()
+        for backup, source in self.backups:
+            if not backup.exists():
+                prepare.write_once(backup, source.read_text(), 0o600)
+            require(not backup.is_symlink() and backup.read_bytes() == source.read_bytes(),
+                    "The previous Compose file changed during the move")
         self.switched = True
         self.save()
         if self.role == "control":
@@ -475,15 +499,15 @@ class Move:
         self.docker.run(compose_command(self.root, "config", "--quiet"), timeout=60)
         self.docker.run(compose_command(self.root, "up", "--detach", "--wait", "postgres"), timeout=600)
         container = postgres_container(self.docker, self.project)
-        require(container is not None and container["major"] == MAJOR,
-                "PostgreSQL did not come back on " + str(MAJOR))
-        version = psql(self.docker, container["id"], "postgres", "SHOW server_version_num;\n")
-        require(version and version[0].isdigit() and int(version[0]) // 10000 == MAJOR,
-                "PostgreSQL did not answer as " + str(MAJOR))
+        verify_server(self.docker, container, MAJOR, self.current)
         databases = psql(self.docker, container["id"], "postgres", DATABASES + ";\n")
-        require(databases == self.before["databases"], "PostgreSQL 18 holds other databases than 16 did")
+        require(databases == self.before["databases"], "PostgreSQL 19 databases differ from the source")
+        marker = {"from": self.source_major, "to": MAJOR, "image": IMAGE, "volume": self.current,
+                  "kept": self.previous, "job": self.job["id"], "at": now(),
+                  "compose": [backup.name for backup, _ in self.backups]}
+        prepare.write_once(self.folder / MARKER, json.dumps(marker, indent=2) + "\n", 0o600)
         return ("PostgreSQL " + str(MAJOR) + " serves " + self.current + " at the same addresses; " + self.previous
-                + " kept; the 16 Compose " + ("files" if len(files) > 1 else "file") + " kept as "
+                + " kept. Original Compose saved as "
                 + ", ".join(backup.name for backup, _ in self.backups))
 
     def start(self):
@@ -514,29 +538,36 @@ class Move:
     # ---- recovery ----
 
     def recover(self):
-        """After a failure: back to 16 as it was, with every stopped workload started again. Each part runs whatever
-        the others did, and what could not be undone joins the job's reason."""
+        """Restore the source first. Never remove a volume owned by another move or resume on an uncertain cluster."""
         problems = []
-        attempts = [("the temporary container", lambda: self.docker.run(["rm", "--force", self.temporary],
-                                                                        timeout=120, check=False))]
-        if self.switched:
-            def back():
-                for backup, source in self.backups:
-                    shutil.copyfile(backup, source)
-                    source.chmod(0o600)
-                (self.folder / MARKER).unlink(missing_ok=True)
-                self.docker.run(compose_command(self.root, "up", "--detach", "--wait", "postgres"), timeout=600)
-            attempts.append(("PostgreSQL 16 back on " + self.previous, back))
-        if self.created:
-            attempts.append((self.current, lambda: self.docker.run(["volume", "rm", self.current], timeout=120)))
-        if self.stopped and not self.restarted:
-            attempts.append(("the stopped workloads", lambda: self.docker.run(
-                ["start", *[item["id"] for item in self.stopped]], timeout=120 + 30 * len(self.stopped))))
-        for name, action in attempts:
+        if self.temporary_started:
             try:
-                action()
+                self.docker.run(["rm", "--force", self.temporary], timeout=120)
             except (prepare.Refused, OSError, subprocess.SubprocessError):
-                problems.append(name)
+                problems.append("the temporary container")
+        if self.switched:
+            try:
+                require(self.previous in volume_names(self.docker), "Source volume is missing")
+                for backup, source in self.backups:
+                    require(prepare.compose_major(backup, self.project) == self.source_major, "Invalid source backup")
+                    install(backup, source)
+                self.docker.run(compose_command(self.root, "up", "--detach", "--wait", "postgres"), timeout=600)
+                verify_server(self.docker, postgres_container(self.docker, self.project), self.source_major, self.previous)
+                if (marker_of(self.root) or {}).get("job") == self.job["id"]:
+                    (self.folder / MARKER).unlink()
+            except (prepare.Refused, OSError, subprocess.SubprocessError, ValueError):
+                return problems + ["PostgreSQL " + str(self.source_major) + " back on " + self.previous]
+        if self.created:
+            try:
+                self.verify_destination()
+                self.docker.run(["volume", "rm", self.current], timeout=120)
+            except (prepare.Refused, OSError, subprocess.SubprocessError):
+                problems.append(self.current)
+        if self.stopped and not self.restarted:
+            try:
+                self.docker.run(["start", *[item["id"] for item in self.stopped]], timeout=120 + 30 * len(self.stopped))
+            except (prepare.Refused, OSError, subprocess.SubprocessError):
+                problems.append("the stopped workloads")
         return problems
 
     def finish(self, outcome, why=None):
@@ -558,9 +589,13 @@ class Move:
             running = next((item for item in self.job["steps"] if item["status"] == "running"), None)
             if running:
                 running.update(status="failed", detail=message[:400], completedAt=now())
-            problems = self.recover() if self.step("start")["status"] == "pending" else []
-            why = message + ("; recovered: 16 serves again with every stopped workload started" if not problems
-                             else "; not recovered: " + ", ".join(problems) + " — vps.md § PostgreSQL 18, Undo")
+            why = message
+            if self.step("start")["status"] != "pending":
+                why += ". PostgreSQL 19 remains active. Check the workloads before continuing"
+            elif self.step("check")["status"] == "succeeded":
+                problems = self.recover()
+                why += (". Recovered on PostgreSQL " + str(self.source_major) if not problems
+                        else ". Recovery incomplete for " + ", ".join(problems) + ". See vps.md § PostgreSQL 19")
             if self.run_folder.is_dir():
                 why += "; the dump stays in " + str(self.run_folder)
             self.finish("failed", why)
@@ -602,7 +637,9 @@ def new_job(root, actor, reason):
             "Give a one-line --reason of 300 characters at most")
     project = project_of(root)
     require(not busy(root), "A PostgreSQL move runs on this host already")
-    require(marker_of(root) is None, "This host moved to 18 already")
+    require(marker_of(root) is None, "This host moved to 19 already")
+    source = prepare.compose_major(Path(root) / "platform" / "compose.yml", project)
+    require(source in (16, 18), "The installed platform must use PostgreSQL 16 or 18")
     folder = private_directory(folder_of(root))
     private_directory(folder / "jobs")
     private_directory(folder / "runs")
@@ -610,10 +647,10 @@ def new_job(root, actor, reason):
     lock.touch(mode=0o600, exist_ok=True)
     identifier = str(uuid.uuid4())
     job = {"id": identifier, "kind": "postgres-move", "project": project, "role": ROLES[project][0],
-           "from": 16, "to": MAJOR, "actor": actor, "reason": None, "why": reason.strip(), "status": "queued",
+           "from": source, "to": MAJOR, "actor": actor, "reason": None, "why": reason.strip(), "status": "queued",
            "createdAt": now(), "startedAt": None, "completedAt": None, "facts": {},
-           "steps": [{"key": key, "title": title, "status": "pending", "detail": None, "startedAt": None,
-                      "completedAt": None} for key, title in STEPS]}
+           "steps": [{"key": key, "title": title.format(source=source), "status": "pending",
+                      "detail": None, "startedAt": None, "completedAt": None} for key, title in STEPS]}
     write_json(folder / "jobs" / (identifier + ".json"), job)
     # The newest journals stay; job IDs are random, so their age is their modification time.
     for old in sorted((folder / "jobs").glob("*.json"), key=lambda path: path.stat().st_mtime)[:-KEEP_JOBS]:
@@ -635,6 +672,7 @@ def run_job(root, identifier, docker=None, kit=None):
             write_json(path, job)
             return job
         require(job.get("status") == "queued", "This move ran already; start a new one")
+        require(job.get("from") in (16, 18) and job.get("to") == MAJOR, "This move belongs to a different kit")
         return Move(root, job, docker, kit).run()
 
 
@@ -685,6 +723,8 @@ def main(argv=None, output=sys.stdout):
                 running = reading["postgres"] or {}
                 print(reading["project"] + ": " + reading["state"] + "; PostgreSQL " + str(running.get("major"))
                       + " (" + str(running.get("image")) + ", " + str(running.get("state")) + ")", file=output)
+                if reading["reason"]:
+                    print("  " + reading["reason"], file=output)
                 for job in reading["moves"][:3]:
                     print("  " + str(job.get("status")).ljust(11) + " " + str(job.get("createdAt")) + " "
                           + str(job.get("actor")) + (" — " + job["reason"] if job.get("reason") else ""), file=output)

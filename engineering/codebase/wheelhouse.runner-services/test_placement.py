@@ -37,8 +37,9 @@ FAKE_DOCKER = textwrap.dedent("""\
     root = Path(os.environ["HOST_ROOT"])
     with open(root / "docker.log", "a") as log:
         log.write(" ".join(sys.argv[1:]) + "\\n")
-    if sys.argv[1:3] == ["volume", "inspect"] and sys.argv[-1] in os.environ.get("VOLUMES", "").split():
-        print(sys.argv[-1])
+    if sys.argv[1:3] == ["volume", "ls"]:
+        for name in os.environ.get("VOLUMES", "wheelhouse-products_postgres-pg19").split():
+            print(name)
     if sys.argv[1] == "run" and "nsenter" in sys.argv:
         # The kit's root phase through the deploy account's Docker access: here it only reports the host's address.
         print("Kit laid out; firewall: 80 and 443 public, SSH exposure kept.")
@@ -154,7 +155,7 @@ class PlacementTests(unittest.TestCase):
         self.assertEqual([], list((self.host / "private" / "sites").iterdir()))
         compose = (self.host / "platform" / "compose.yml").read_text()
         self.assertIn("../private/sites/ocharo-desk.env", compose)
-        self.assertEqual("volume inspect --format {{.Name}} wheelhouse-products_postgres", self.docker_calls()[1])
+        self.assertEqual("volume ls --format {{.Name}}", self.docker_calls()[1])
         self.assertIn("up -d --wait postgres ingress", self.docker_calls()[2])
 
     def test_the_platform_step_brings_the_host_to_this_kit_first(self):
@@ -163,7 +164,7 @@ class PlacementTests(unittest.TestCase):
         # The kit went up as the deploy account, then its root phase ran through Docker, before PostgreSQL and Traefik.
         self.assertEqual(sorted(kit.FILES), sorted(path.name for path in (self.host / "bootstrap" / "kit").iterdir()))
         helper, guard, platform = self.docker_calls()[:3]
-        self.assertEqual("volume inspect --format {{.Name}} wheelhouse-products_postgres", guard)
+        self.assertEqual("volume ls --format {{.Name}}", guard)
         # The rig's switch (set for these tests) lets the kit accept an arm64 host; a real host runs without it.
         self.assertTrue(helper.startswith("run --rm --privileged --pid=host --userns=host --network=none "
                                           "-e WHEELHOUSE_REHEARSAL=1 " + upkeep.HELPER
@@ -177,7 +178,7 @@ class PlacementTests(unittest.TestCase):
         self.assertIn("Kit " + kit.digest()[:12] + " laid out", result["steps"][0]["detail"])
 
     def test_a_host_still_on_postgresql_16_places_nothing_until_its_move(self):
-        # The platform step converges to the kit's PostgreSQL 18 (postgres-pg18); with 16 data waiting beside it and no
+        # The platform step converges to the kit's PostgreSQL 19 (postgres-pg19); with 16 data waiting beside it and no
         # move recorded, prepare.py refuses before compose.yml is rendered, so no database or node is created.
         self.environment["VOLUMES"] = "wheelhouse-products_postgres"
         result = self.place()

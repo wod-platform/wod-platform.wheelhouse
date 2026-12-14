@@ -12,7 +12,7 @@ deploy_root=/srv/wheelhouse
 deploy_user=wheelhouse-deploy
 deploy_group=$(id -gn "$deploy_user")
 
-# PostgreSQL 18 never starts empty beside a host's 16 data: postgres-move.py moves it first (vps.md § PostgreSQL 18).
+# Check for unmigrated PostgreSQL volumes before installing the PostgreSQL 19 template.
 python3 "$script_dir/postgres-move.py" check --root "$deploy_root" --project wheelhouse-platform || exit 1
 
 # Dynamic addresses come only from .128/25, so no container can take Traefik's or PostgreSQL's fixed one.

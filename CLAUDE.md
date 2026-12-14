@@ -79,7 +79,7 @@ Package versions are central in `Directory.Packages.props`; `global.json` pins t
 - **`Wheelhouse.Tests.Integration`** — the EF model below the pipeline: `WheelhouseDbContext` over the SDK
   `RelationalTestDb` (enum round-trip, repository predicates/ordering, unique-index constraints), no HTTP.
   Provider-switchable PG↔SQLite (`WHEELHOUSE_TEST_DB=sqlite`). Docker (PG default).
-- **`Wheelhouse.Tests.E2E`** — full host + Testcontainers PG 18 (on `…Beta.Testing`), and the image's `migrate` verbs
+- **`Wheelhouse.Tests.E2E`** — full host + Testcontainers PG 19 (on `…Beta.Testing`), and the image's `migrate` verbs
   on the SDK verb harness. The primary tier. Docker.
 - **`Wheelhouse.Tests.Migrations`** — specialized: the bespoke SQL migrator's apply/idempotency/rollback over a real
   PG, on the SDK `MigratorHarness` + `MigratorPostgresFixture` (embedded `Migrations/NNN/*.sql`), plus the SDK
@@ -103,7 +103,7 @@ Reserve unit for I/O-free logic; everything user-facing is covered e2e. Full rul
   InertPill, Heading, Text, EmptyState, Alert, Spinner, TextInput, …) before hand-rolling. Tailwind v4 wiring: `index.css`
   imports `tailwindcss` + `@wod-sdk-beta/fe/styles.css` and `@source`s the package's `dist` so its
   utility classes are generated. Shared capability gaps belong in the SDK. Product composition stays local.
-- **Backend → be sdk `WoD.Sdk.Beta.Be` (adopted, `11.0.23-beta`; identity from `WoD.Sdk.Beta.Be.Identity.*`
+- **Backend → be sdk `WoD.Sdk.Beta.Be` (adopted, `11.0.46-beta`; identity from `WoD.Sdk.Beta.Be.Identity.*`
   `11.0.10-beta`, split out of the core at `10.0.82`).** `v0.2` migrated every layer onto
   the SDK: host floor (`AddApiDefaults`/`UseApiDefaults`), mediator + results + validation, identity
   (GitHub OAuth + cookie + allowlist/default-deny + scoped API keys), the bespoke SQL

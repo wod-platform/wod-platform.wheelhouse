@@ -4,7 +4,6 @@ import ipaddress
 import json
 import os
 from pathlib import Path
-import pwd
 import re
 import shutil
 import subprocess
@@ -16,8 +15,7 @@ from unittest import mock
 import prepare
 
 KIT = Path(__file__).resolve().parent
-# Docker's own reading of a volume, kept before the products tests stand in for it.
-VOLUME_PRESENT = prepare.volume_present
+VOLUME_NAMES = prepare.volume_names
 TOKEN = "ghp_" + "T0kenValueNeverPrinted" + "x" * 14
 
 
@@ -153,15 +151,14 @@ class ProductsPrepareTests(unittest.TestCase):
         self.root.chmod(0o700)
         shutil.copy(KIT / "products.compose.yml", self.root / "platform" / "products.compose.yml")
         self.created = []
-        # No PostgreSQL 16 volume on this stand-in host unless a test names one; Docker itself is never asked.
-        self.volumes = set()
-        patcher = mock.patch.object(prepare, "volume_present", lambda name: name in self.volumes)
+        self.volumes = {"wheelhouse-products_postgres-pg19"}
+        patcher = mock.patch.object(prepare, "volume_names", lambda: self.volumes)
         patcher.start()
         self.addCleanup(patcher.stop)
         # The CLI runs as its own process: a Docker that holds no volume stands in for the host's.
         self.bin = self.directory / "stand-in"
         self.bin.mkdir()
-        (self.bin / "docker").write_text("#!/bin/sh\nexit 1\n")
+        (self.bin / "docker").write_text("#!/bin/sh\nexit 0\n")
         (self.bin / "docker").chmod(0o755)
         self.cli_environment = {**os.environ, "PATH": str(self.bin) + os.pathsep + os.environ["PATH"]}
 
@@ -175,19 +172,43 @@ class ProductsPrepareTests(unittest.TestCase):
         return (self.root / "platform" / "compose.yml").read_text()
 
     def test_sixteen_data_waiting_for_its_move_refuses_the_platform_before_anything_is_written(self):
-        self.volumes.add("wheelhouse-products_postgres")
-        with self.assertRaisesRegex(prepare.Refused, "PostgreSQL 16 data waits in wheelhouse-products_postgres; 18 would "
-                                                     "start empty beside it. Move it first: postgres-move.py move"):
+        self.volumes = {"wheelhouse-products_postgres"}
+        with self.assertRaisesRegex(prepare.Refused, "PostgreSQL 16 data waits in wheelhouse-products_postgres"):
             self.products(product="ocharo-platform", database=True)
         self.assertFalse((self.root / "platform/compose.yml").exists())
         self.assertFalse((self.root / "platform/.secrets").exists())
         self.assertEqual([], self.created)
-        # The finished move's record lets the kit's 18 start on the moved data; the 16 volume stays as it was.
         move = self.root / "platform" / "postgres-move"
         move.mkdir(mode=0o700)
-        (move / "moved.json").write_text(json.dumps({"from": 16, "to": 18, "volume": "wheelhouse-products_postgres-pg18"}))
+        (move / prepare.MOVE_MARKER).write_text(json.dumps({"from": 16, "to": 19,
+            "volume": "wheelhouse-products_postgres-pg19", "kept": "wheelhouse-products_postgres"}))
+        with self.assertRaisesRegex(prepare.Refused, "Recorded PostgreSQL 19 volume is missing"):
+            self.products()
+        self.volumes.add("wheelhouse-products_postgres-pg19")
         self.products()
-        self.assertIn("postgres-pg18:/var/lib/postgresql", self.compose())
+        self.assertIn("postgres-pg19:/var/lib/postgresql", self.compose())
+
+    def test_an_existing_cluster_never_reinitializes_after_its_volume_disappears(self):
+        self.volumes.clear()
+        self.products()
+        with self.assertRaisesRegex(prepare.Refused, "volume is missing"):
+            self.products()
+
+    def test_eighteen_data_blocks_a_render_until_the_move_to_nineteen(self):
+        self.volumes = {"wheelhouse-products_postgres-pg18"}
+        with self.assertRaisesRegex(prepare.Refused, "PostgreSQL 18 data waits in wheelhouse-products_postgres-pg18"):
+            self.products()
+        self.assertFalse((self.root / "platform/compose.yml").exists())
+        self.volumes.add("wheelhouse-products_postgres-pg19")
+        with self.assertRaisesRegex(prepare.Refused, "without a completed move"):
+            self.products()
+
+    def test_a_stale_or_unknown_kit_cannot_render_another_generation(self):
+        path = self.root / "platform/products.compose.yml"
+        path.write_text(path.read_text().replace("postgres:19-alpine", "postgres:18-alpine"))
+        with self.assertRaisesRegex(prepare.Refused, "image or data mount"):
+            self.products()
+        self.assertFalse((self.root / "platform/compose.yml").exists())
 
     def test_a_running_move_refuses_the_platform(self):
         move = self.root / "platform" / "postgres-move"
@@ -198,17 +219,17 @@ class ProductsPrepareTests(unittest.TestCase):
                 self.products()
         self.products()
 
-    def test_a_volume_counts_only_when_docker_names_it_back(self):
-        # The runner's stand-in Dockers answer every call with exit 0 and nothing on stdout: that is no volume.
-        for script, present in (("exit 0", False), ("echo wheelhouse-products_postgres", True),
-                                ("echo wheelhouse-products_postgres-pg18", False),
-                                ("echo 'Error: no such volume' >&2; exit 1", False)):
+    def test_only_a_successful_inventory_can_establish_a_fresh_host(self):
+        for script, expected in (("exit 0", set()), ("echo wheelhouse-products_postgres",
+                                                      {"wheelhouse-products_postgres"})):
             with self.subTest(script=script):
                 (self.bin / "docker").write_text("#!/bin/sh\n" + script + "\n")
                 with mock.patch.dict(os.environ, {"PATH": self.cli_environment["PATH"]}):
-                    self.assertEqual(present, VOLUME_PRESENT("wheelhouse-products_postgres"))
-        with mock.patch.dict(os.environ, {"PATH": str(self.directory / "empty")}):
-            self.assertFalse(VOLUME_PRESENT("wheelhouse-products_postgres"), "no Docker CLI holds no volume")
+                    self.assertEqual(expected, VOLUME_NAMES())
+        (self.bin / "docker").write_text("#!/bin/sh\nexit 1\n")
+        for path in (self.cli_environment["PATH"], str(self.directory / "empty")):
+            with mock.patch.dict(os.environ, {"PATH": path}), self.assertRaisesRegex(prepare.Refused, "list volumes"):
+                VOLUME_NAMES()
 
     def test_platform_password_is_created_once_and_kept(self):
         self.products()
@@ -371,7 +392,14 @@ class ProductsPrepareTests(unittest.TestCase):
             prepare.ghcr_login(alias, "test-owner", lambda token: {"read:packages"}, lambda *args: signed.append(args))
         self.assertEqual(1, len(signed))
 
-    def test_docker_login_gets_the_token_on_stdin_and_writes_the_account_s_own_config(self):
+    @mock.patch.object(prepare.pwd, "getpwuid")
+    def test_docker_login_gets_the_token_on_stdin_and_writes_the_account_s_own_config(self, account):
+        home = self.directory / "home"
+        account.return_value.pw_dir = str(home)
+        config = home / ".docker" / "config.json"
+        config.parent.mkdir(parents=True)
+        config.write_text("{}")
+        config.chmod(0o644)
         bin_directory = self.directory / "bin"
         bin_directory.mkdir()
         record = self.directory / "docker-call.json"
@@ -388,7 +416,8 @@ class ProductsPrepareTests(unittest.TestCase):
         self.assertEqual(["login", "ghcr.io", "--username", "test-owner", "--password-stdin"], call["argv"])
         self.assertEqual(TOKEN, call["stdin"])
         self.assertIsNone(call["config"])
-        self.assertEqual(pwd.getpwuid(os.getuid()).pw_dir, call["home"])
+        self.assertEqual(str(home), call["home"])
+        self.assertEqual(0o600, config.stat().st_mode & 0o777)
         fake.write_text("#!/bin/sh\necho 'denied: " + TOKEN + "' >&2\nexit 1\n")
         with mock.patch.dict(os.environ, {"PATH": str(bin_directory) + os.pathsep + os.environ["PATH"]}):
             with self.assertRaises(prepare.Refused) as refused:
